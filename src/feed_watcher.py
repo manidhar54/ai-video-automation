@@ -1,8 +1,8 @@
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import re
-import xml.etree.ElementTree as ET
 import requests
 import yt_dlp
 
@@ -96,29 +96,54 @@ def _read_lines(path: Path) -> list[str]:
     return lines
 
 
-def _resolve_channel_id(entry: str, headers: dict) -> str:
+def _yt_opts(flat: bool = False) -> dict:
+    clients = ["web"] if flat else ["tv", "web"]
+    opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "js_runtimes": {"node": {}},
+        "extractor_args": {
+            "youtube": {"player_client": clients},
+            "youtubepot-bgutilhttp": {"base_url": ["http://127.0.0.1:4416"]},
+        },
+    }
+    if flat:
+        opts["extract_flat"] = "in_playlist"
+        opts["playlistend"] = 40
+    cookie_file = os.getenv("YOUTUBE_COOKIES_FILE", "").strip()
+    if cookie_file and Path(cookie_file).is_file():
+        opts["cookiefile"] = cookie_file
+    return opts
+
+
+def _resolve_uploads_playlist(entry: str) -> str:
     if entry.startswith("UC") and len(entry) == 24:
-        return entry
+        return f"https://www.youtube.com/playlist?list=UU{entry[2:]}"
     m_chan = re.search(r"/channel/(UC[A-Za-z0-9_-]{22})", entry)
     if m_chan:
-        return m_chan.group(1)
+        return f"https://www.youtube.com/playlist?list=UU{m_chan.group(1)[2:]}"
     url = entry if entry.startswith("http") else f"https://www.youtube.com/{entry.lstrip(chr(47))}"
+    headers = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"}
     resp = requests.get(url, headers=headers, timeout=20)
     resp.raise_for_status()
     m_id = re.search(r"\"externalId\":\"(UC[A-Za-z0-9_-]{22})\"", resp.text) or re.search(r"channel_id=(UC[A-Za-z0-9_-]{22})", resp.text)
-    if not m_id:
-        raise ValueError(f"Could not resolve YouTube channel ID from: {entry}")
-    return m_id.group(1)
+    if m_id:
+        return f"https://www.youtube.com/playlist?list=UU{m_id.group(1)[2:]}"
+    url = url.rstrip("/")
+    return url if url.endswith("/videos") else f"{url}/videos"
 
 
-def _is_full_podcast(video_url: str) -> bool:
+def _is_full_podcast(video_url: str, flat_duration: float | None = None) -> bool:
+    if flat_duration is not None and float(flat_duration) >= MIN_PODCAST_SECONDS:
+        return True
     try:
-        opts = {"quiet": True, "no_warnings": True, "skip_download": True}
-        with yt_dlp.YoutubeDL(opts) as ydl:
+        with yt_dlp.YoutubeDL(_yt_opts(flat=False)) as ydl:
             info = ydl.extract_info(video_url, download=False)
         dur = float(info.get("duration") or 0.0)
         return dur >= MIN_PODCAST_SECONDS
-    except Exception:
+    except Exception as exc:
+        print(f"Warning: Duration probe failed for {video_url}: {exc}")
         return False
 
 
@@ -136,31 +161,27 @@ def find_next_unprocessed_source() -> tuple[str, str]:
         if vid not in processed:
             return link, vid
 
-    headers = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"}
-    ns = {"atom": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015"}
-
     for raw_channel in _read_lines(CHANNELS_FILE):
         try:
-            channel_id = _resolve_channel_id(raw_channel, headers)
-            rss_url = f"https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}"
-            resp = requests.get(rss_url, headers=headers, timeout=20)
-            resp.raise_for_status()
-            root = ET.fromstring(resp.text)
-            for entry in root.findall("atom:entry", ns):
-                vid_el = entry.find("yt:videoId", ns)
-                link_el = entry.find("atom:link", ns)
-                title_el = entry.find("atom:title", ns)
-                if vid_el is not None and vid_el.text:
-                    vid = vid_el.text.strip()
-                    href = link_el.attrib.get("href") if link_el is not None else f"https://www.youtube.com/watch?v={vid}"
-                    entry_title = title_el.text if title_el is not None and title_el.text else ""
-                    if vid in processed or "/shorts/" in href or "#shorts" in entry_title.lower():
-                        continue
-                    watch_url = f"https://www.youtube.com/watch?v={vid}"
-                    if _is_full_podcast(watch_url):
-                        return watch_url, vid
+            playlist_url = _resolve_uploads_playlist(raw_channel)
+            print(f"Scanning channel uploads: {playlist_url}")
+            with yt_dlp.YoutubeDL(_yt_opts(flat=True)) as ydl:
+                playlist_info = ydl.extract_info(playlist_url, download=False)
+            entries = playlist_info.get("entries") or []
+            for entry in entries:
+                if not entry:
+                    continue
+                vid = (entry.get("id") or "").strip()
+                entry_url = entry.get("url") or f"https://www.youtube.com/watch?v={vid}"
+                title = entry.get("title") or ""
+                if not vid or vid in processed or "/shorts/" in entry_url or "#shorts" in title.lower():
+                    continue
+                watch_url = f"https://www.youtube.com/watch?v={vid}"
+                if _is_full_podcast(watch_url, entry.get("duration")):
+                    print(f"Selected full podcast episode: {title} ({watch_url})")
+                    return watch_url, vid
         except Exception as exc:
-            print(f"Warning: Could not read RSS feed for channel {raw_channel}: {exc}")
+            print(f"Warning: Could not list uploads for {raw_channel}: {exc}")
 
     raise RuntimeError("No unprocessed full-length podcast episodes found in channels.txt or videos.txt.")
 
