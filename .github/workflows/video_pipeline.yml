@@ -1,0 +1,64 @@
+name: AI Video Automation Pipeline
+
+on:
+  workflow_dispatch:
+    inputs:
+      video_source:
+        description: "Authorized YouTube URL or media source identifier"
+        required: true
+        type: string
+      is_authorized:
+        description: "Confirm you own this content or hold valid reuse permission"
+        required: true
+        type: boolean
+        default: false
+      max_clips:
+        description: "Maximum number of 60-90s clips to generate"
+        required: false
+        type: string
+        default: "2"
+      enable_publish:
+        description: "Publish final videos to connected social platforms"
+        required: true
+        type: boolean
+        default: false
+
+jobs:
+  run-pipeline:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install system dependencies (FFmpeg)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -s requirements.txt ]; then pip install -r requirements.txt; fi
+
+      - name: Run video automation pipeline
+        env:
+          VIDEO_SOURCE: ${{ github.event.inputs.video_source }}
+          IS_AUTHORIZED: ${{ github.event.inputs.is_authorized }}
+          MAX_CLIPS: ${{ github.event.inputs.max_clips }}
+          ENABLE_PUBLISH: ${{ github.event.inputs.enable_publish }}
+        run: python -m src.main
+
+      - name: Upload generated outputs as workflow artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: generated-short-videos
+          path: output/final/
+          if-no-files-found: warn
