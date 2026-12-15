@@ -1,2 +1,2 @@
-# Add one authorized YouTube Channel ID per line (starts with UC...)
-# Example: UC_x5XG1OV2P6uZZ5FSM9Ttw
+UCX6OQ3DkcsbYNE6H8uQQuVA
+UCWsDFcIhY2DBi3GB5uykGXA
