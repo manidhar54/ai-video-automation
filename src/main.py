@@ -1,6 +1,7 @@
 import sys
 from src.config import PipelineConfig
 from src.video_input import fetch_authorized_video
+from src.transcription import extract_audio, transcribe_audio
 
 
 def main() -> None:
@@ -16,13 +17,23 @@ def main() -> None:
         video_meta = fetch_authorized_video(config)
         print(f"Source Ready    : {video_meta.source_path} ({video_meta.source_path.stat().st_size / (1024*1024):.2f} MB)")
 
+        audio_path = extract_audio(video_meta.source_path, config.raw_dir)
+        print(f"Audio Extracted : {audio_path}")
+
+        segments, transcript_path = transcribe_audio(
+            audio_path,
+            config.raw_dir,
+            model_size=config.whisper_model,
+        )
+
         report_file = config.final_dir / "pipeline_run_summary.txt"
         report_file.write_text(
             f"Title: {video_meta.title}\n"
             f"Source: {video_meta.source_url}\n"
             f"Saved File: {video_meta.source_path}\n"
-            f"License: {video_meta.license_type}\n"
-            f"Duration: {video_meta.duration_seconds}s\n",
+            f"Audio File: {audio_path}\n"
+            f"Transcript File: {transcript_path}\n"
+            f"Transcript Segments: {len(segments)}\n",
             encoding="utf-8",
         )
         print(f"Saved run summary to: {report_file}")
