@@ -10,7 +10,7 @@ STATE_FILE = Path("state/processed_videos.json")
 CHANNELS_FILE = Path("channels.txt")
 QUEUE_FILE = Path("videos.txt")
 
-PART_SECONDS = 58.0
+PART_SECONDS = 90.0
 MAX_TOTAL_SECONDS = 2700.0
 MIN_PODCAST_SECONDS = 900.0
 

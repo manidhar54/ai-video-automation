@@ -63,7 +63,7 @@ def render_vertical_short(
         f"drawtext={font_opt}text=\x27{esc_l2}\x27:fontcolor=white:fontsize=56:borderw=4:bordercolor=black:shadowx=3:shadowy=3:x=(w-text_w)/2:y=315,"
         f"drawtext={font_opt}text=\x27{esc_handle}\x27:fontcolor=white@0.92:fontsize=36:borderw=3:bordercolor=black:x=(w-text_w)/2:y=1315,"
         f"drawtext={font_opt}text=\x27{esc_popup1}\x27:fontcolor=white:fontsize=30:box=1:boxcolor=#E60000@0.95:boxborderw=18:x=(w-text_w)/2:y=1410:enable=\x27between(t,6,13)\x27,"
-        f"drawtext={font_opt}text=\x27{esc_popup2}\x27:fontcolor=white:fontsize=30:box=1:boxcolor=#E60000@0.95:boxborderw=18:x=(w-text_w)/2:y=1410:enable=\x27between(t,48,56)\x27,setsar=1[outv]"
+        f"drawtext={font_opt}text=\x27{esc_popup2}\x27:fontcolor=white:fontsize=30:box=1:boxcolor=#E60000@0.95:boxborderw=18:x=(w-text_w)/2:y=1410:enable=\x27between(t,55,63)\x27,setsar=1[outv]"
     )
 
     cmd = [
