@@ -9,9 +9,9 @@ def _detect_video_encoder() -> list[str]:
     probe = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True)
     encoders = probe.stdout
     if "libx264" in encoders:
-        return ["-c:v", "libx264", "-preset", "fast", "-crf", "22"]
+        return ["-c:v", "libx264", "-preset", "medium", "-crf", "16"]
     if "libopenh264" in encoders:
-        return ["-c:v", "libopenh264", "-b:v", "3500k"]
+        return ["-c:v", "libopenh264", "-b:v", "10000k"]
     return ["-c:v", "mpeg4", "-q:v", "4"]
 
 

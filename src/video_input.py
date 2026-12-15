@@ -99,10 +99,12 @@ def fetch_authorized_video(config: PipelineConfig) -> VideoMetadata:
         print(f"Video Title    : {title}")
         print(f"Duration (sec) : {duration:.1f}s")
         print(f"License        : {license_type}")
+        print(f"Max Source Res : {info.get('width')}x{info.get('height')} @ {info.get('fps')}fps")
 
         output_template = str(config.raw_dir / f"{video_id}.%(ext)s")
         download_opts = {
-            "format": "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b",
+            "format": "bv*[width<=1080][height<=1920]+ba/bv*[height<=1080]+ba/bv*+ba/b",
+            "format_sort": ["res:1920", "fps:60", "br"],
             "js_runtimes": {"node": {}},
             "merge_output_format": "mp4",
             "outtmpl": output_template,

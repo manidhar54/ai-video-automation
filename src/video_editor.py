@@ -17,7 +17,7 @@ def render_vertical_short(
     base_graph = (
         "[0:v]split=2[bg][fg];"
         "[bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:5[bg_blur];"
-        "[fg]scale=1080:-2:flags=lanczos[fg_scaled];"
+        "[fg]scale=1350:-2:flags=lanczos,crop=1080:ih:(iw-1080)/2:0,unsharp=5:5:0.8:3:3:0.4[fg_scaled];"
         "[bg_blur][fg_scaled]overlay=(W-w)/2:(H-h)/2"
     )
 
