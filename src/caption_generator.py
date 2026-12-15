@@ -20,7 +20,7 @@ class SocialMetadata:
 
 
 def _clean_ascii(text: str) -> str:
-    cleaned = re.sub(r"[^ -~]", " ", text)
+    cleaned = re.sub(r"[^\x20-\x7E]", " ", text)
     return re.sub(r"\s+", " ", cleaned).strip(" |-:")
 
 
@@ -40,19 +40,12 @@ def generate_social_metadata(
     if config.gemini_api_key:
         try:
             prompt = (
-                "Create two distinct captions for a 90-second vertical podcast clip from Raw Talks With VK.
-"
-                f"Episode Title: {source_title}
-"
-                f"Part: {part_label}
-
-"
-                "Return ONLY valid JSON with keys:
-"
-                "- on_video_hook: 4 to 7 punchy uppercase English words to burn at the top of the video (max 42 chars, no hashtags)
-"
-                "- youtube_title: clickable YouTube Shorts title including the part number and #Shorts (max 92 chars, different wording from on_video_hook)
-"
+                "Create two distinct captions for a 90-second vertical podcast clip from Raw Talks With VK.\n"
+                f"Episode Title: {source_title}\n"
+                f"Part: {part_label}\n\n"
+                "Return ONLY valid JSON with keys:\n"
+                "- on_video_hook: 4 to 7 punchy uppercase English words to burn at the top of the video (max 42 chars, no hashtags)\n"
+                "- youtube_title: clickable YouTube Shorts title including the part number and #Shorts (max 92 chars, different wording from on_video_hook)\n"
                 "- youtube_description: 2 short engaging lines + hashtags"
             )
             url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={config.gemini_api_key}"
@@ -73,14 +66,9 @@ def generate_social_metadata(
             print(f"Warning: Gemini dual-caption generation fallback ({exc})")
 
     description = (
-        f"{clean_source} ({part_label})
-
-"
-        f"Like & Subscribe to @FlashCutTV-09 for the next part!
-"
-        f"Original Podcast: Raw Talks With VK
-
-"
+        f"{clean_source} ({part_label})\n\n"
+        f"Like & Subscribe to @FlashCutTV-09 for the next part!\n"
+        f"Original Podcast: Raw Talks With VK\n\n"
         f"{hashtag_str}"
     )
 
@@ -90,14 +78,8 @@ def generate_social_metadata(
         youtube_title=yt_title,
         youtube_description=description,
         youtube_tags=["Shorts", "RawTalksWithVK", "TeluguPodcast", "FlashCutTV", "PodcastClips"],
-        instagram_caption=f"{yt_title}
-
-Follow @FlashCutTV for next parts!
-
-{hashtag_str}",
-        facebook_description=f"{yt_title}
-
-{hashtag_str}",
+        instagram_caption=f"{yt_title}\n\nFollow @FlashCutTV for next parts!\n\n{hashtag_str}",
+        facebook_description=f"{yt_title}\n\n{hashtag_str}",
     )
 
     meta_path = config.final_dir / f"short_{highlight.clip_index:02d}_metadata.json"
