@@ -1,7 +1,8 @@
 {
   "processed_ids": [
     "https://upload.wikimedia.org/wikipedia/commons/transcoded/f/f1/Sintel_movie_4K.webm/Sintel_movie_4K.webm.360p.vp9.webm",
-    "pFWvGjPg9Us"
+    "pFWvGjPg9Us",
+    "34zsuyQn_W0"
   ],
   "history": [
     {
@@ -15,6 +16,12 @@
       "source_url": "https://www.youtube.com/shorts/pFWvGjPg9Us",
       "title": "Can You Cut It Perfectly in Half?",
       "processed_at_utc": "2026-12-15T18:41:14.806881+00:00"
+    },
+    {
+      "video_id": "34zsuyQn_W0",
+      "source_url": "https://www.youtube.com/shorts/34zsuyQn_W0",
+      "title": "Angry Birds in Real Life",
+      "processed_at_utc": "2026-12-15T18:48:22.276304+00:00"
     }
   ]
 }
