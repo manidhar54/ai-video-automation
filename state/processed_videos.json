@@ -1,13 +1,4 @@
 {
-  "processed_ids": [
-    "https://upload.wikimedia.org/wikipedia/commons/transcoded/f/f1/Sintel_movie_4K.webm/Sintel_movie_4K.webm.360p.vp9.webm"
-  ],
-  "history": [
-    {
-      "video_id": "https://upload.wikimedia.org/wikipedia/commons/transcoded/f/f1/Sintel_movie_4K.webm/Sintel_movie_4K.webm.360p.vp9.webm",
-      "source_url": "https://upload.wikimedia.org/wikipedia/commons/transcoded/f/f1/Sintel_movie_4K.webm/Sintel_movie_4K.webm.360p.vp9.webm",
-      "title": "direct_source",
-      "processed_at_utc": "2026-12-15T13:58:14.347567+00:00"
-    }
-  ]
+  "processed_ids": [],
+  "history": []
 }

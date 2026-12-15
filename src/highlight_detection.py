@@ -156,6 +156,7 @@ def detect_highlights(
     total_video_duration: float = 0.0,
 ) -> tuple[list[HighlightClip], Path]:
     clips: list[HighlightClip] = []
+    target_clips = max(1, config.max_clips)
 
     if segments and config.gemini_api_key:
         try:
@@ -167,9 +168,14 @@ def detect_highlights(
 
     if not clips and segments:
         print("Running deterministic hook & pacing highlight detection...")
+        total_span = max(0.0, segments[-1].end - segments[0].start)
+        adaptive_min = min(
+            config.min_clip_seconds,
+            max(12.0, (total_span / target_clips) * 0.65),
+        )
         candidates = _build_candidate_windows(
             segments,
-            min_duration=config.min_clip_seconds,
+            min_duration=adaptive_min,
             max_duration=config.max_clip_seconds,
         )
         ranked = sorted(candidates, key=_score_candidate, reverse=True)
@@ -182,16 +188,16 @@ def detect_highlights(
             )
             if not overlaps:
                 chosen.append(cand)
-            if len(chosen) >= config.max_clips:
+            if len(chosen) >= target_clips:
                 break
 
         chosen.sort(key=lambda c: c["start"])
-        for idx, cand in enumerate(chosen, start=1):
+        for idx_num, cand in enumerate(chosen, start=1):
             first_sentence = re.split(r"[.!?]", cand["text"])[0].strip()
-            hook_title = (first_sentence[:60] + "...") if len(first_sentence) > 60 else (first_sentence or f"Clip {idx}")
+            hook_title = (first_sentence[:60] + "...") if len(first_sentence) > 60 else (first_sentence or f"Clip {idx_num}")
             clips.append(
                 HighlightClip(
-                    clip_index=idx,
+                    clip_index=idx_num,
                     start=cand["start"],
                     end=cand["end"],
                     duration=cand["duration"],
@@ -201,7 +207,43 @@ def detect_highlights(
                 )
             )
 
-    # Fallback when video has no spoken transcript segments (e.g. silent/tone test video)
+    # Top up remaining slots up to target_clips using evenly distributed non-overlapping scenes
+    if len(clips) < target_clips and total_video_duration > 20.0:
+        needed = target_clips - len(clips)
+        print(f"Topping up {needed} additional non-overlapping highlight window(s) across full video duration...")
+        slot_len = min(config.max_clip_seconds, max(20.0, (total_video_duration * 0.85) / target_clips))
+        step = total_video_duration / target_clips
+        for slot_idx in range(target_clips):
+            if len(clips) >= target_clips:
+                break
+            start_t = round(slot_idx * step, 3)
+            end_t = round(min(total_video_duration, start_t + slot_len), 3)
+            if end_t - start_t < 10.0:
+                continue
+            overlaps = any(not (end_t <= c.start or start_t >= c.end) for c in clips)
+            if not overlaps:
+                slot_text = " ".join(
+                    s.text.strip() for s in segments if s.end >= start_t and s.start <= end_t
+                ).strip()
+                first_line = re.split(r"[.!?]", slot_text)[0].strip() if slot_text else ""
+                hook_title = (first_line[:60] + "...") if len(first_line) > 60 else (first_line or f"Scene Highlight {len(clips) + 1}")
+                clips.append(
+                    HighlightClip(
+                        clip_index=len(clips) + 1,
+                        start=start_t,
+                        end=end_t,
+                        duration=round(end_t - start_t, 3),
+                        hook_title=hook_title,
+                        reason="Balanced scene pacing window",
+                        transcript_text=slot_text,
+                    )
+                )
+
+    clips.sort(key=lambda c: c.start)
+    for re_idx, c in enumerate(clips, start=1):
+        c.clip_index = re_idx
+
+    # Fallback when video has no spoken transcript segments and unknown duration
     if not clips:
         fallback_end = round(min(config.max_clip_seconds, total_video_duration if total_video_duration > 0 else 10.0), 3)
         print(f"No speech segments found; creating fallback full-range clip (0.0s -> {fallback_end}s).")
