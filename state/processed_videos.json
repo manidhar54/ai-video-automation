@@ -3,7 +3,8 @@
     "https://upload.wikimedia.org/wikipedia/commons/transcoded/f/f1/Sintel_movie_4K.webm/Sintel_movie_4K.webm.360p.vp9.webm",
     "pFWvGjPg9Us",
     "34zsuyQn_W0",
-    "K1hX54cdhA8"
+    "K1hX54cdhA8",
+    "6C-xmYnZ_Rc"
   ],
   "history": [
     {
@@ -29,6 +30,12 @@
       "source_url": "https://www.youtube.com/shorts/K1hX54cdhA8",
       "title": "Can Arnold Schwarzenegger Guess the Weight?",
       "processed_at_utc": "2026-12-15T19:05:20.090813+00:00"
+    },
+    {
+      "video_id": "6C-xmYnZ_Rc",
+      "source_url": "https://www.youtube.com/watch?v=6C-xmYnZ_Rc",
+      "title": "Drive Around Earth In Lamborghini, Keep It!",
+      "processed_at_utc": "2026-12-15T19:19:50.916335+00:00"
     }
   ]
 }
