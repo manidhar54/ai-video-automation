@@ -1,27 +1,34 @@
 name: AI Video Automation Pipeline
 
 on:
+  schedule:
+    # Runs automatically every night at 2:00 AM IST (20:30 UTC)
+    - cron: "30 20 * * *"
   workflow_dispatch:
     inputs:
       video_source:
-        description: "Authorized YouTube URL or media source identifier"
-        required: true
-        type: string
-      is_authorized:
-        description: "Confirm you own this content or hold valid reuse permission"
-        required: true
-        type: boolean
-        default: false
-      max_clips:
-        description: "Maximum number of 60-90s clips to generate"
+        description: "Optional override URL (leave blank to auto-pick from videos.txt / channels.txt)"
         required: false
         type: string
-        default: "2"
+        default: ""
+      is_authorized:
+        description: "Confirm content reuse authorization"
+        required: false
+        type: boolean
+        default: true
+      max_clips:
+        description: "Number of short clips to generate per run"
+        required: false
+        type: string
+        default: "7"
       enable_publish:
         description: "Publish final videos to connected social platforms"
-        required: true
+        required: false
         type: boolean
         default: false
+
+permissions:
+  contents: write
 
 jobs:
   run-pipeline:
@@ -47,12 +54,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run video automation pipeline
+      - name: Run 7-clip video automation pipeline
         env:
-          VIDEO_SOURCE: ${{ github.event.inputs.video_source }}
-          IS_AUTHORIZED: ${{ github.event.inputs.is_authorized }}
-          MAX_CLIPS: ${{ github.event.inputs.max_clips }}
-          ENABLE_PUBLISH: ${{ github.event.inputs.enable_publish }}
+          VIDEO_SOURCE: ${{ github.event.inputs.video_source ||  }}
+          IS_AUTHORIZED: ${{ github.event.inputs.is_authorized || true }}
+          MAX_CLIPS: ${{ github.event.inputs.max_clips || 7 }}
+          ENABLE_PUBLISH: ${{ github.event.inputs.enable_publish || vars.AUTO_PUBLISH_ENABLED || false }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
@@ -63,6 +70,15 @@ jobs:
           FACEBOOK_PAGE_ID: ${{ secrets.FACEBOOK_PAGE_ID }}
           PUBLIC_VIDEO_BASE_URL: ${{ secrets.PUBLIC_VIDEO_BASE_URL }}
         run: python -m src.main
+
+      - name: Save processed video history
+        if: success()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state/processed_videos.json
+          git diff --cached --quiet || git commit -m "chore: record processed video in nightly run"
+          git push
 
       - name: Upload generated outputs as workflow artifacts
         if: always()

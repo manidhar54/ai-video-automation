@@ -41,7 +41,7 @@ class PipelineConfig:
         return cls(
             video_source=os.getenv("VIDEO_SOURCE", "").strip(),
             is_authorized=os.getenv("IS_AUTHORIZED", "false").strip().lower() == "true",
-            max_clips=max(1, int(os.getenv("MAX_CLIPS", "2"))),
+            max_clips=max(1, int(os.getenv("MAX_CLIPS", "7"))),
             enable_publish=os.getenv("ENABLE_PUBLISH", "false").strip().lower() == "true",
             youtube_api_key=os.getenv("YOUTUBE_API_KEY", "").strip(),
             gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),

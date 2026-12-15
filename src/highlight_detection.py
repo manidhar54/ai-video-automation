@@ -35,7 +35,8 @@ def _build_candidate_windows(
         return []
 
     total_span = segments[-1].end - segments[0].start
-    effective_min = min(min_duration, max(5.0, total_span * 0.8))
+    target_share = total_span / 7.0
+    effective_min = min(min_duration, max(15.0, min(total_span * 0.8, target_share * 0.85)))
 
     candidates: list[dict] = []
     n = len(segments)
