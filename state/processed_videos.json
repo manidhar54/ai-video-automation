@@ -1,6 +1,7 @@
 {
   "processed_ids": [
-    "https://upload.wikimedia.org/wikipedia/commons/transcoded/f/f1/Sintel_movie_4K.webm/Sintel_movie_4K.webm.360p.vp9.webm"
+    "https://upload.wikimedia.org/wikipedia/commons/transcoded/f/f1/Sintel_movie_4K.webm/Sintel_movie_4K.webm.360p.vp9.webm",
+    "pFWvGjPg9Us"
   ],
   "history": [
     {
@@ -8,6 +9,12 @@
       "source_url": "https://upload.wikimedia.org/wikipedia/commons/transcoded/f/f1/Sintel_movie_4K.webm/Sintel_movie_4K.webm.360p.vp9.webm",
       "title": "direct_source",
       "processed_at_utc": "2026-12-15T14:11:28.464230+00:00"
+    },
+    {
+      "video_id": "pFWvGjPg9Us",
+      "source_url": "https://www.youtube.com/shorts/pFWvGjPg9Us",
+      "title": "Can You Cut It Perfectly in Half?",
+      "processed_at_utc": "2026-12-15T18:41:14.806881+00:00"
     }
   ]
 }
