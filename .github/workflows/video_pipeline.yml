@@ -44,7 +44,7 @@ jobs:
           python-version: "3.12"
           cache: "pip"
 
-      - name: Install system dependencies (FFmpeg)
+      - name: Install system dependencies (FFmpeg and Node.js)
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg nodejs
@@ -55,15 +55,14 @@ jobs:
           pip install -r requirements.txt
 
       - name: Write YouTube cookies file
-        if: env.HAS_COOKIES == 'true'
-env:
-HAS_COOKIES: ${{ secrets.YOUTUBE_COOKIES != '' }}
-YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
-run: |
-printf '%s
-' "$YOUTUBE_COOKIES" > /tmp/youtube_cookies.txt
+        if: env.HAS_COOKIES == "true"
+        env:
+          HAS_COOKIES: ${{ secrets.YOUTUBE_COOKIES != "" }}
+          YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
+        run: |
+          printf "%s\n" "$YOUTUBE_COOKIES" > /tmp/youtube_cookies.txt
 
-- name: Run 7-clip video automation pipeline
+      - name: Run 7-clip video automation pipeline
         env:
           VIDEO_SOURCE: ${{ inputs.video_source }}
           IS_AUTHORIZED: ${{ inputs.is_authorized != false }}
