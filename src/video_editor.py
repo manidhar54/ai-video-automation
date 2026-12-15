@@ -78,7 +78,7 @@ def render_vertical_short(
         "-map",
         "0:a?",
         *v_codec,
-        "-profile:v",
+        "-crf", "16", "-preset", "medium", "-profile:v",
         "high",
         "-maxrate",
         "12M",
