@@ -11,6 +11,7 @@ from src.highlight_detection import HighlightClip
 @dataclass
 class SocialMetadata:
     clip_index: int
+    on_video_hook: str
     youtube_title: str
     youtube_description: str
     youtube_tags: list[str]
@@ -18,24 +19,9 @@ class SocialMetadata:
     facebook_description: str
 
 
-def _fallback_metadata(highlight: HighlightClip, source_title: str) -> SocialMetadata:
-    clean_hook = re.sub(r"\s+", " ", highlight.hook_title).strip() or source_title
-    yt_title = f"{clean_hook[:85]} #Shorts"
-    summary = (highlight.transcript_text[:280] + "...") if len(highlight.transcript_text) > 280 else highlight.transcript_text
-    if not summary:
-        summary = f"Highlight clip from {source_title}."
-
-    tags = ["Shorts", "Highlights", "Clips", "Reels"]
-    hashtag_str = "#Shorts #Reels #Highlights #ContentCreator"
-
-    return SocialMetadata(
-        clip_index=highlight.clip_index,
-        youtube_title=yt_title,
-        youtube_description=f"{summary}\n\nSource: {source_title}\n{hashtag_str}",
-        youtube_tags=tags,
-        instagram_caption=f"{clean_hook}\n\n{summary}\n\n{hashtag_str}",
-        facebook_description=f"{clean_hook} — {summary}\n\n{hashtag_str}",
-    )
+def _clean_ascii(text: str) -> str:
+    cleaned = re.sub(r"[^ -~]", " ", text)
+    return re.sub(r"\s+", " ", cleaned).strip(" |-:")
 
 
 def generate_social_metadata(
@@ -43,43 +29,76 @@ def generate_social_metadata(
     source_title: str,
     config: PipelineConfig,
 ) -> tuple[SocialMetadata, Path]:
-    metadata: SocialMetadata | None = None
+    clean_source = _clean_ascii(source_title) or "Raw Talks With VK Podcast"
+    part_match = re.search(r"(Part\s+\d+/\d+)", source_title, re.IGNORECASE)
+    part_label = part_match.group(1) if part_match else f"Part {highlight.clip_index}"
 
-    if config.gemini_api_key and highlight.transcript_text:
+    on_video_hook = _clean_ascii(highlight.hook_title).upper()[:46] or f"PODCAST SECRETS {part_label.upper()}"
+    yt_title = f"{clean_source[:78]} | {part_label} #Shorts"[:100]
+    hashtag_str = "#Shorts #RawTalksWithVK #TeluguPodcast #FlashCutTV #PodcastClips"
+
+    if config.gemini_api_key:
         try:
             prompt = (
-                "Generate social media publishing metadata for a vertical short-form video clip.\n"
-                f"Source Title: {source_title}\n"
-                f"Hook: {highlight.hook_title}\n"
-                f"Transcript: {highlight.transcript_text}\n\n"
-                "Return ONLY valid JSON with keys:\n"
-                "- youtube_title (string, max 95 chars, include #Shorts)\n"
-                "- youtube_description (string, engaging summary + 3-5 hashtags)\n"
-                "- youtube_tags (list of 5-8 short keyword strings without #)\n"
-                "- instagram_caption (string, punchy hook + spacing + 5-8 hashtags)\n"
-                "- facebook_description (string, conversational hook + 3-5 hashtags)"
+                "Create two distinct captions for a 90-second vertical podcast clip from Raw Talks With VK.
+"
+                f"Episode Title: {source_title}
+"
+                f"Part: {part_label}
+
+"
+                "Return ONLY valid JSON with keys:
+"
+                "- on_video_hook: 4 to 7 punchy uppercase English words to burn at the top of the video (max 42 chars, no hashtags)
+"
+                "- youtube_title: clickable YouTube Shorts title including the part number and #Shorts (max 92 chars, different wording from on_video_hook)
+"
+                "- youtube_description: 2 short engaging lines + hashtags"
             )
             url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={config.gemini_api_key}"
             payload = {
                 "contents": [{"parts": [{"text": prompt}]}],
                 "generationConfig": {"responseMimeType": "application/json"},
             }
-            resp = requests.post(url, json=payload, timeout=30)
+            resp = requests.post(url, json=payload, timeout=25)
             resp.raise_for_status()
             parsed = json.loads(resp.json()["candidates"][0]["content"]["parts"][0]["text"])
-            metadata = SocialMetadata(
-                clip_index=highlight.clip_index,
-                youtube_title=str(parsed["youtube_title"])[:100],
-                youtube_description=str(parsed["youtube_description"]),
-                youtube_tags=[str(t).lstrip("#") for t in parsed.get("youtube_tags", [])],
-                instagram_caption=str(parsed["instagram_caption"]),
-                facebook_description=str(parsed["facebook_description"]),
-            )
+            ai_hook = _clean_ascii(str(parsed.get("on_video_hook", ""))).upper()
+            if len(ai_hook) >= 6:
+                on_video_hook = ai_hook[:46]
+            ai_yt = str(parsed.get("youtube_title", "")).strip()
+            if len(ai_yt) >= 8:
+                yt_title = ai_yt[:100]
         except Exception as exc:
-            print(f"Warning: Gemini caption generation failed ({exc}); using deterministic metadata.")
+            print(f"Warning: Gemini dual-caption generation fallback ({exc})")
 
-    if metadata is None:
-        metadata = _fallback_metadata(highlight, source_title)
+    description = (
+        f"{clean_source} ({part_label})
+
+"
+        f"Like & Subscribe to @FlashCutTV-09 for the next part!
+"
+        f"Original Podcast: Raw Talks With VK
+
+"
+        f"{hashtag_str}"
+    )
+
+    metadata = SocialMetadata(
+        clip_index=highlight.clip_index,
+        on_video_hook=on_video_hook,
+        youtube_title=yt_title,
+        youtube_description=description,
+        youtube_tags=["Shorts", "RawTalksWithVK", "TeluguPodcast", "FlashCutTV", "PodcastClips"],
+        instagram_caption=f"{yt_title}
+
+Follow @FlashCutTV for next parts!
+
+{hashtag_str}",
+        facebook_description=f"{yt_title}
+
+{hashtag_str}",
+    )
 
     meta_path = config.final_dir / f"short_{highlight.clip_index:02d}_metadata.json"
     meta_path.write_text(json.dumps(asdict(metadata), indent=2, ensure_ascii=False), encoding="utf-8")
