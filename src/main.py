@@ -1,3 +1,4 @@
+import json
 import sys
 from src.config import PipelineConfig
 from src.video_input import fetch_authorized_video
@@ -6,6 +7,8 @@ from src.highlight_detection import detect_highlights
 from src.video_clipper import cut_highlight_clip
 from src.subtitle_generator import generate_clip_subtitles
 from src.video_editor import render_vertical_short
+from src.caption_generator import generate_social_metadata
+from src.publisher import publish_short_video
 
 
 def main() -> None:
@@ -36,26 +39,48 @@ def main() -> None:
             total_video_duration=video_meta.duration_seconds,
         )
 
-        rendered_outputs: list[str] = []
+        rendered_outputs: list[dict] = []
         for h in highlights:
             print(f"  -> Processing Clip #{h.clip_index}: [{h.start:.2f}s - {h.end:.2f}s] | {h.hook_title}")
             raw_clip = cut_highlight_clip(video_meta.source_path, h, config.clips_dir)
             ass_file = generate_clip_subtitles(segments, h, config.clips_dir)
             final_video = render_vertical_short(raw_clip, ass_file, h, config.final_dir)
+            social_meta, meta_path = generate_social_metadata(h, video_meta.title, config)
+            publish_status = publish_short_video(final_video, social_meta, config)
+
             size_mb = final_video.stat().st_size / (1024 * 1024)
             print(f"     Rendered 9:16 Short -> {final_video} ({size_mb:.2f} MB)")
-            rendered_outputs.append(f"{final_video.name} ({size_mb:.2f} MB) - {h.hook_title}")
+            print(f"     Metadata Saved      -> {meta_path}")
+            print(f"     Publish Status      -> {publish_status}")
 
-        report_file = config.final_dir / "pipeline_run_summary.txt"
-        report_file.write_text(
-            f"Title: {video_meta.title}\n"
-            f"Source: {video_meta.source_url}\n"
-            f"Saved File: {video_meta.source_path}\n"
-            f"Transcript Segments: {len(segments)}\n"
-            f"Rendered Vertical Shorts:\n" + "\n".join(f"  - {item}" for item in rendered_outputs) + "\n",
+            rendered_outputs.append(
+                {
+                    "clip_index": h.clip_index,
+                    "video_file": final_video.name,
+                    "metadata_file": meta_path.name,
+                    "size_mb": round(size_mb, 2),
+                    "duration_sec": h.duration,
+                    "hook_title": h.hook_title,
+                    "publish_status": publish_status,
+                }
+            )
+
+        manifest_file = config.final_dir / "pipeline_manifest.json"
+        manifest_file.write_text(
+            json.dumps(
+                {
+                    "source_title": video_meta.title,
+                    "source_url": video_meta.source_url,
+                    "license": video_meta.license_type,
+                    "transcript_segments": len(segments),
+                    "outputs": rendered_outputs,
+                },
+                indent=2,
+                ensure_ascii=False,
+            ),
             encoding="utf-8",
         )
-        print(f"Saved run summary to: {report_file}")
+        print(f"Saved pipeline manifest to: {manifest_file}")
         print("=== Pipeline Completed Successfully ===")
     except Exception as exc:
         print(f"PIPELINE ERROR: {exc}", file=sys.stderr)
