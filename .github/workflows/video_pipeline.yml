@@ -61,9 +61,9 @@ jobs:
           pip install -r requirements.txt "yt-dlp[default]"
 
       - name: Write YouTube cookies file
-        if: env.HAS_COOKIES == "true"
+        if: env.HAS_COOKIES == 'true'
         env:
-          HAS_COOKIES: ${{ secrets.YOUTUBE_COOKIES != "" }}
+          HAS_COOKIES: ${{ secrets.YOUTUBE_COOKIES != '' }}
           YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
         run: |
           printf "%s\n" "$YOUTUBE_COOKIES" > /tmp/youtube_cookies.txt
@@ -78,7 +78,7 @@ jobs:
           VIDEO_SOURCE: ${{ inputs.video_source }}
           IS_AUTHORIZED: ${{ inputs.is_authorized != false }}
           MAX_CLIPS: ${{ inputs.max_clips || 1 }}
-          ENABLE_PUBLISH: ${{ github.event_name == "schedule" || inputs.enable_publish }}
+          ENABLE_PUBLISH: ${{ github.event_name == 'schedule' || inputs.enable_publish }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
