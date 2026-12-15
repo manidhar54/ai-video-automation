@@ -1,40 +1,35 @@
-import os
 import sys
-from pathlib import Path
+from src.config import PipelineConfig
+from src.video_input import fetch_authorized_video
 
 
 def main() -> None:
-    video_source = os.getenv("VIDEO_SOURCE", "").strip()
-    authorized = os.getenv("IS_AUTHORIZED", "false").lower() == "true"
-    publish_enabled = os.getenv("ENABLE_PUBLISH", "false").lower() == "true"
-    max_clips = int(os.getenv("MAX_CLIPS", "2"))
+    config = PipelineConfig.from_env()
 
     print("=== AI Video Automation Pipeline Started ===")
-    print(f"Video Source    : {video_source}")
-    print(f"Authorized      : {authorized}")
-    print(f"Max Clips       : {max_clips}")
-    print(f"Publish Enabled : {publish_enabled}")
+    print(f"Video Source    : {config.video_source}")
+    print(f"Authorized      : {config.is_authorized}")
+    print(f"Max Clips       : {config.max_clips}")
+    print(f"Publish Enabled : {config.enable_publish}")
 
-    if not video_source:
-        print("ERROR: No video source URL or path provided.", file=sys.stderr)
-        sys.exit(1)
+    try:
+        video_meta = fetch_authorized_video(config)
+        print(f"Source Ready    : {video_meta.source_path} ({video_meta.source_path.stat().st_size / (1024*1024):.2f} MB)")
 
-    if not authorized:
-        print(
-            "ERROR: Execution halted. You must confirm ownership or license authorization.",
-            file=sys.stderr,
+        report_file = config.final_dir / "pipeline_run_summary.txt"
+        report_file.write_text(
+            f"Title: {video_meta.title}\n"
+            f"Source: {video_meta.source_url}\n"
+            f"Saved File: {video_meta.source_path}\n"
+            f"License: {video_meta.license_type}\n"
+            f"Duration: {video_meta.duration_seconds}s\n",
+            encoding="utf-8",
         )
+        print(f"Saved run summary to: {report_file}")
+        print("=== Pipeline Completed Successfully ===")
+    except Exception as exc:
+        print(f"PIPELINE ERROR: {exc}", file=sys.stderr)
         sys.exit(1)
-
-    final_dir = Path("output/final")
-    final_dir.mkdir(parents=True, exist_ok=True)
-    report_file = final_dir / "pipeline_run_summary.txt"
-    report_file.write_text(
-        f"Source: {video_source}\nMax Clips: {max_clips}\nPublish Enabled: {publish_enabled}\nStatus: Pipeline skeleton verified.\n",
-        encoding="utf-8",
-    )
-    print(f"Saved run summary artifact to: {report_file}")
-    print("=== Pipeline Completed Successfully ===")
 
 
 if __name__ == "__main__":
