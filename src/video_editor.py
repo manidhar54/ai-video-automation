@@ -17,7 +17,7 @@ def render_vertical_short(
     base_graph = (
         "[0:v]split=2[bg][fg];"
         "[bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:5[bg_blur];"
-        "[fg]scale=1080:-2[fg_scaled];"
+        "[fg]scale=1080:-2:flags=lanczos[fg_scaled];"
         "[bg_blur][fg_scaled]overlay=(W-w)/2:(H-h)/2"
     )
 
@@ -40,12 +40,18 @@ def render_vertical_short(
         "-map",
         "0:a?",
         *v_codec,
+        "-profile:v",
+        "high",
+        "-maxrate",
+        "12M",
+        "-bufsize",
+        "24M",
         "-pix_fmt",
         "yuv420p",
         "-c:a",
         "aac",
         "-b:a",
-        "128k",
+        "192k",
         "-movflags",
         "+faststart",
         str(final_output),
