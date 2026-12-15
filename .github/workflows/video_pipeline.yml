@@ -56,10 +56,10 @@ jobs:
 
       - name: Run 7-clip video automation pipeline
         env:
-          VIDEO_SOURCE: ${{ github.event.inputs.video_source ||  }}
-          IS_AUTHORIZED: ${{ github.event.inputs.is_authorized || true }}
-          MAX_CLIPS: ${{ github.event.inputs.max_clips || 7 }}
-          ENABLE_PUBLISH: ${{ github.event.inputs.enable_publish || vars.AUTO_PUBLISH_ENABLED || false }}
+          VIDEO_SOURCE: ${{ inputs.video_source }}
+          IS_AUTHORIZED: ${{ inputs.is_authorized != false }}
+          MAX_CLIPS: ${{ inputs.max_clips || 7 }}
+          ENABLE_PUBLISH: ${{ inputs.enable_publish || vars.AUTO_PUBLISH_ENABLED }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
