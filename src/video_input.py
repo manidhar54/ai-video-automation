@@ -19,10 +19,13 @@ class VideoMetadata:
 
 
 def _cookie_opts() -> dict:
-    cookie_file = os.getenv("YOUTUBE_COOKIES_FILE", "").strip()
-    if cookie_file and Path(cookie_file).is_file():
-        return {"cookiefile": cookie_file}
-    return {}
+    return {
+        "extractor_args": {
+            "youtube": {
+                "player_client": ["android_vr", "tv", "web"],
+            }
+        }
+    }
 
 
 def _is_youtube_url(url: str) -> bool:
