@@ -22,7 +22,7 @@ def _cookie_opts() -> dict:
     opts = {
         "extractor_args": {
             "youtube": {
-                "player_client": ["tv", "web"],
+                "player_client": ["web", "tv"],
             },
             "youtubepot-bgutilhttp": {
                 "base_url": ["http://127.0.0.1:4416"],
@@ -65,7 +65,6 @@ def fetch_authorized_video(config: PipelineConfig) -> VideoMetadata:
 
     source = config.video_source
 
-    # 1. Local file path
     local_candidate = Path(source)
     if local_candidate.exists() and local_candidate.is_file():
         dest_path = config.raw_dir / local_candidate.name
@@ -80,7 +79,6 @@ def fetch_authorized_video(config: PipelineConfig) -> VideoMetadata:
             source_url=str(local_candidate),
         )
 
-    # 2. YouTube URL (metadata + license check before download)
     if _is_youtube_url(source):
         print("Inspecting YouTube video metadata before downloading...")
         probe_opts = {"quiet": True, "no_warnings": True, "skip_download": True, "js_runtimes": {"node": {}}, **_cookie_opts()}
@@ -99,12 +97,12 @@ def fetch_authorized_video(config: PipelineConfig) -> VideoMetadata:
         print(f"Video Title    : {title}")
         print(f"Duration (sec) : {duration:.1f}s")
         print(f"License        : {license_type}")
-        print(f"Max Source Res : {info.get('width')}x{info.get('height')} @ {info.get('fps')}fps")
+        print(f"Max Source Res : {info.get("width")}x{info.get("height")} @ {info.get("fps")}fps")
 
         output_template = str(config.raw_dir / f"{video_id}.%(ext)s")
         download_opts = {
-            "format": "bv*[width<=1080][height<=1920]+ba/bv*[height<=1080]+ba/bv*+ba/b",
-            "format_sort": ["res:1920", "fps:60", "br"],
+            "format": "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
+            "format_sort": ["res:1080", "fps:60", "vcodec:h264", "br"],
             "js_runtimes": {"node": {}},
             "merge_output_format": "mp4",
             "outtmpl": output_template,
@@ -113,7 +111,7 @@ def fetch_authorized_video(config: PipelineConfig) -> VideoMetadata:
             "no_warnings": True,
             **_cookie_opts(),
         }
-        print("Downloading authorized YouTube video to output/raw/...")
+        print("Downloading 1080p YouTube video to output/raw/...")
         with yt_dlp.YoutubeDL(download_opts) as ydl:
             ydl.download([source])
 
@@ -129,7 +127,6 @@ def fetch_authorized_video(config: PipelineConfig) -> VideoMetadata:
             source_url=source,
         )
 
-    # 3. Direct HTTP/HTTPS media URL
     if source.startswith(("http://", "https://")):
         dest_path = config.raw_dir / "direct_source.mp4"
         print(f"Downloading direct authorized media URL to {dest_path}...")
