@@ -111,7 +111,8 @@ def fetch_authorized_video(config: PipelineConfig) -> VideoMetadata:
     if source.startswith(("http://", "https://")):
         dest_path = config.raw_dir / "direct_source.mp4"
         print(f"Downloading direct authorized media URL to {dest_path}...")
-        with requests.get(source, stream=True, timeout=60) as response:
+        headers = {"User-Agent": "AIVideoAutomationBot/1.0 (https://github.com/manidhar54/ai-video-automation)"}
+        with requests.get(source, headers=headers, stream=True, timeout=120) as response:
             response.raise_for_status()
             with dest_path.open("wb") as f:
                 for chunk in response.iter_content(chunk_size=1024 * 1024):
