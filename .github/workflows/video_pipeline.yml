@@ -55,9 +55,9 @@ jobs:
           pip install -r requirements.txt
 
       - name: Write YouTube cookies file
-        if: env.HAS_COOKIES == "true"
+        if: env.HAS_COOKIES == 'true'
         env:
-          HAS_COOKIES: ${{ secrets.YOUTUBE_COOKIES != "" }}
+          HAS_COOKIES: ${{ secrets.YOUTUBE_COOKIES != '' }}
           YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
         run: |
           printf "%s\n" "$YOUTUBE_COOKIES" > /tmp/youtube_cookies.txt
