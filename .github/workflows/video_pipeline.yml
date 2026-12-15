@@ -62,6 +62,11 @@ jobs:
         run: |
           printf "%s\n" "$YOUTUBE_COOKIES" > /tmp/youtube_cookies.txt
 
+      - name: Start YouTube PO Token provider server
+        run: |
+          docker run --name pot-provider -d -p 4416:4416 --init brainicism/bgutil-ytdlp-pot-provider:latest
+          sleep 3
+
       - name: Run 7-clip video automation pipeline
         env:
           VIDEO_SOURCE: ${{ inputs.video_source }}
