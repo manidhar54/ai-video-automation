@@ -22,7 +22,7 @@ def _cookie_opts() -> dict:
     opts = {
         "extractor_args": {
             "youtube": {
-                "player_client": ["web", "tv"],
+                "player_client": ["android", "web", "tv"],
             },
             "youtubepot-bgutilhttp": {
                 "base_url": ["http://127.0.0.1:4416"],
@@ -81,7 +81,7 @@ def fetch_authorized_video(config: PipelineConfig) -> VideoMetadata:
 
     if _is_youtube_url(source):
         print("Inspecting YouTube video metadata before downloading...")
-        probe_opts = {"quiet": True, "no_warnings": True, "skip_download": True, "js_runtimes": {"node": {}}, **_cookie_opts()}
+        probe_opts = {"format": "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best", "quiet": True, "no_warnings": True, "skip_download": True, "js_runtimes": {"node": {}}, **_cookie_opts()}
         with yt_dlp.YoutubeDL(probe_opts) as ydl:
             info = ydl.extract_info(source, download=False)
 

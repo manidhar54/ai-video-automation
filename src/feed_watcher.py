@@ -4,13 +4,15 @@ from pathlib import Path
 import re
 import xml.etree.ElementTree as ET
 import requests
+import yt_dlp
 
 STATE_FILE = Path("state/processed_videos.json")
 CHANNELS_FILE = Path("channels.txt")
 QUEUE_FILE = Path("videos.txt")
 
-PART_SECONDS = 90.0
+PART_SECONDS = 58.0
 MAX_TOTAL_SECONDS = 2700.0
+MIN_PODCAST_SECONDS = 900.0
 
 
 def _load_state() -> dict:
@@ -109,6 +111,17 @@ def _resolve_channel_id(entry: str, headers: dict) -> str:
     return m_id.group(1)
 
 
+def _is_full_podcast(video_url: str) -> bool:
+    try:
+        opts = {"quiet": True, "no_warnings": True, "skip_download": True}
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(video_url, download=False)
+        dur = float(info.get("duration") or 0.0)
+        return dur >= MIN_PODCAST_SECONDS
+    except Exception:
+        return False
+
+
 def find_next_unprocessed_source() -> tuple[str, str]:
     state = _load_state()
     processed = set(state.get("processed_ids", []))
@@ -136,15 +149,20 @@ def find_next_unprocessed_source() -> tuple[str, str]:
             for entry in root.findall("atom:entry", ns):
                 vid_el = entry.find("yt:videoId", ns)
                 link_el = entry.find("atom:link", ns)
+                title_el = entry.find("atom:title", ns)
                 if vid_el is not None and vid_el.text:
                     vid = vid_el.text.strip()
-                    if vid not in processed:
-                        href = link_el.attrib.get("href") if link_el is not None else f"https://www.youtube.com/watch?v={vid}"
-                        return href, vid
+                    href = link_el.attrib.get("href") if link_el is not None else f"https://www.youtube.com/watch?v={vid}"
+                    entry_title = title_el.text if title_el is not None and title_el.text else ""
+                    if vid in processed or "/shorts/" in href or "#shorts" in entry_title.lower():
+                        continue
+                    watch_url = f"https://www.youtube.com/watch?v={vid}"
+                    if _is_full_podcast(watch_url):
+                        return watch_url, vid
         except Exception as exc:
             print(f"Warning: Could not read RSS feed for channel {raw_channel}: {exc}")
 
-    raise RuntimeError("No unprocessed videos found in channels.txt or videos.txt.")
+    raise RuntimeError("No unprocessed full-length podcast episodes found in channels.txt or videos.txt.")
 
 
 if __name__ == "__main__":
