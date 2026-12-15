@@ -4,7 +4,8 @@
     "pFWvGjPg9Us",
     "34zsuyQn_W0",
     "K1hX54cdhA8",
-    "6C-xmYnZ_Rc"
+    "6C-xmYnZ_Rc",
+    "MxRpi8BEN4Q"
   ],
   "history": [
     {
@@ -36,6 +37,16 @@
       "source_url": "https://www.youtube.com/watch?v=6C-xmYnZ_Rc",
       "title": "Drive Around Earth In Lamborghini, Keep It!",
       "processed_at_utc": "2026-12-15T19:19:50.916335+00:00"
+    },
+    {
+      "video_id": "MxRpi8BEN4Q",
+      "source_url": "https://www.youtube.com/shorts/MxRpi8BEN4Q",
+      "title": "Turning A Kid’s Drawing Into Real Life",
+      "parts_done": 1,
+      "last_end_sec": 2700.0,
+      "finished": true,
+      "processed_at_utc": "2026-12-15T19:36:16.803277+00:00"
     }
-  ]
+  ],
+  "in_progress": {}
 }
