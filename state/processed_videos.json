@@ -2,7 +2,8 @@
   "processed_ids": [
     "https://upload.wikimedia.org/wikipedia/commons/transcoded/f/f1/Sintel_movie_4K.webm/Sintel_movie_4K.webm.360p.vp9.webm",
     "pFWvGjPg9Us",
-    "34zsuyQn_W0"
+    "34zsuyQn_W0",
+    "K1hX54cdhA8"
   ],
   "history": [
     {
@@ -22,6 +23,12 @@
       "source_url": "https://www.youtube.com/shorts/34zsuyQn_W0",
       "title": "Angry Birds in Real Life",
       "processed_at_utc": "2026-12-15T18:48:22.276304+00:00"
+    },
+    {
+      "video_id": "K1hX54cdhA8",
+      "source_url": "https://www.youtube.com/shorts/K1hX54cdhA8",
+      "title": "Can Arnold Schwarzenegger Guess the Weight?",
+      "processed_at_utc": "2026-12-15T19:05:20.090813+00:00"
     }
   ]
 }
