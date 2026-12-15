@@ -5,7 +5,8 @@
     "34zsuyQn_W0",
     "K1hX54cdhA8",
     "6C-xmYnZ_Rc",
-    "MxRpi8BEN4Q"
+    "MxRpi8BEN4Q",
+    "qVJ_RMrIYS0"
   ],
   "history": [
     {
@@ -46,6 +47,15 @@
       "last_end_sec": 2700.0,
       "finished": true,
       "processed_at_utc": "2026-12-15T19:36:16.803277+00:00"
+    },
+    {
+      "video_id": "qVJ_RMrIYS0",
+      "source_url": "https://www.youtube.com/shorts/qVJ_RMrIYS0",
+      "title": "Fat Isn't the Enemy ⁉️🤯 | Telugu Podcast | Raw Talks With VK | #shorts #telugushorts",
+      "parts_done": 1,
+      "last_end_sec": 2700.0,
+      "finished": true,
+      "processed_at_utc": "2026-12-15T19:48:58.345151+00:00"
     }
   ],
   "in_progress": {}
