@@ -1,3 +1,4 @@
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
@@ -15,6 +16,13 @@ class VideoMetadata:
     duration_seconds: float
     license_type: str
     source_url: str
+
+
+def _cookie_opts() -> dict:
+    cookie_file = os.getenv("YOUTUBE_COOKIES_FILE", "").strip()
+    if cookie_file and Path(cookie_file).is_file():
+        return {"cookiefile": cookie_file}
+    return {}
 
 
 def _is_youtube_url(url: str) -> bool:
@@ -65,7 +73,7 @@ def fetch_authorized_video(config: PipelineConfig) -> VideoMetadata:
     # 2. YouTube URL (metadata + license check before download)
     if _is_youtube_url(source):
         print("Inspecting YouTube video metadata before downloading...")
-        probe_opts = {"quiet": True, "no_warnings": True, "skip_download": True}
+        probe_opts = {"quiet": True, "no_warnings": True, "skip_download": True, **_cookie_opts()}
         with yt_dlp.YoutubeDL(probe_opts) as ydl:
             info = ydl.extract_info(source, download=False)
 
@@ -90,6 +98,7 @@ def fetch_authorized_video(config: PipelineConfig) -> VideoMetadata:
             "noplaylist": True,
             "quiet": True,
             "no_warnings": True,
+            **_cookie_opts(),
         }
         print("Downloading authorized YouTube video to output/raw/...")
         with yt_dlp.YoutubeDL(download_opts) as ydl:
