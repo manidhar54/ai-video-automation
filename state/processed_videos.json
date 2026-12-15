@@ -6,7 +6,8 @@
     "K1hX54cdhA8",
     "6C-xmYnZ_Rc",
     "MxRpi8BEN4Q",
-    "qVJ_RMrIYS0"
+    "qVJ_RMrIYS0",
+    "OzM4FGfUINg"
   ],
   "history": [
     {
@@ -56,6 +57,15 @@
       "last_end_sec": 2700.0,
       "finished": true,
       "processed_at_utc": "2026-12-15T19:48:58.345151+00:00"
+    },
+    {
+      "video_id": "OzM4FGfUINg",
+      "source_url": "https://www.youtube.com/shorts/OzM4FGfUINg",
+      "title": "Beauty Meets Brain Science ‼️‼️ | Telugu Podcast | Raw Talks With VK | #shorts #telugushorts",
+      "parts_done": 1,
+      "last_end_sec": 2700.0,
+      "finished": true,
+      "processed_at_utc": "2026-12-15T20:00:15.830258+00:00"
     }
   ],
   "in_progress": {}
