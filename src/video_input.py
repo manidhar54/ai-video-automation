@@ -73,7 +73,7 @@ def fetch_authorized_video(config: PipelineConfig) -> VideoMetadata:
     # 2. YouTube URL (metadata + license check before download)
     if _is_youtube_url(source):
         print("Inspecting YouTube video metadata before downloading...")
-        probe_opts = {"quiet": True, "no_warnings": True, "skip_download": True, **_cookie_opts()}
+        probe_opts = {"quiet": True, "no_warnings": True, "skip_download": True, "js_runtimes": {"node": {}}, **_cookie_opts()}
         with yt_dlp.YoutubeDL(probe_opts) as ydl:
             info = ydl.extract_info(source, download=False)
 
@@ -92,7 +92,8 @@ def fetch_authorized_video(config: PipelineConfig) -> VideoMetadata:
 
         output_template = str(config.raw_dir / f"{video_id}.%(ext)s")
         download_opts = {
-            "format": "bestvideo[ext=mp4][height<=1080]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+            "format": "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b",
+            "js_runtimes": {"node": {}},
             "merge_output_format": "mp4",
             "outtmpl": output_template,
             "noplaylist": True,
