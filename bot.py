@@ -682,7 +682,10 @@ def main() -> None:
             hook_headline=next_clip.get("hook_headline", ""),
             output_path=Path("final_youtube.mp4"),
         )
-        upload_to_youtube(yt_video, next_clip["yt_title"], next_clip["yt_description"])
+        try:
+            upload_to_youtube(yt_video, next_clip["yt_title"], next_clip["yt_description"])
+        except Exception as yt_exc:
+            print(f"YouTube upload skipped/failed (IG & FB will still run): {yt_exc}")
         if "rawtalkswithvk" in str(chosen_channel).lower() or "rawtalkswithvk" in str(channel_bundle.get("channel_handle", "")).lower():
             print("Skipping Instagram & Facebook for Vamshi channel (@rawtalkswithvk).")
         else:
@@ -691,7 +694,7 @@ def main() -> None:
 
         if channel_bundle["remaining_clips"]:
             active_map[chosen_channel] = channel_bundle
-            state["turn_index"] = chosen_idx
+            state["turn_index"] = (chosen_idx + 1) % num_sources
         else:
             active_map.pop(chosen_channel, None)
             save_history(channel_bundle["video_id"])
