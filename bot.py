@@ -2,6 +2,7 @@ import json
 import os
 import re
 import subprocess
+import requests
 import time
 from pathlib import Path
 
@@ -522,6 +523,80 @@ def upload_to_youtube(video_path: Path, title: str, description: str) -> str:
     yt_id = response["id"]
     print(f"SUCCESS - Published YouTube Short: https://youtube.com/shorts/{yt_id}")
     return yt_id
+
+
+
+def upload_to_instagram_reel(video_path: Path, caption: str) -> str | None:
+    ig_user_id = os.environ.get("IG_USER_ID", "").strip()
+    meta_token = os.environ.get("META_ACCESS_TOKEN", "").strip()
+    if not ig_user_id or not meta_token:
+        print("Instagram skipped (IG_USER_ID or META_ACCESS_TOKEN not configured).")
+        return None
+    base_url = "https://graph.facebook.com/v27.0"
+    try:
+        r1 = requests.post(f"{base_url}/{ig_user_id}/media", data={"media_type": "REELS", "upload_type": "resumable", "caption": caption[:2200], "share_to_feed": "true", "access_token": meta_token}, timeout=30).json()
+        if "id" not in r1:
+            print(f"Instagram container creation failed: {r1}")
+            return None
+        cid = r1["id"]
+        uri = r1.get("uri", f"https://rupload.facebook.com/ig-api-upload/v27.0/{cid}")
+        fb = video_path.read_bytes()
+        r2 = requests.post(uri, headers={"Authorization": f"OAuth {meta_token}", "offset": "0", "file_size": str(len(fb)), "Content-Type": "application/octet-stream"}, data=fb, timeout=180)
+        if r2.status_code >= 400:
+            print(f"Instagram binary upload failed ({r2.status_code}): {r2.text}")
+            return None
+        status = "IN_PROGRESS"
+        for _ in range(18):
+            time.sleep(10)
+            s = requests.get(f"{base_url}/{cid}", params={"fields": "status_code,status", "access_token": meta_token}, timeout=30).json()
+            status = s.get("status_code", "")
+            if status == "FINISHED":
+                break
+            if status in {"ERROR", "EXPIRED"}:
+                print(f"Instagram processing failed: {s}")
+                return None
+        if status != "FINISHED":
+            print(f"Instagram container timed out: {status}")
+            return None
+        r3 = requests.post(f"{base_url}/{ig_user_id}/media_publish", data={"creation_id": cid, "access_token": meta_token}, timeout=30).json()
+        if "id" not in r3:
+            print(f"Instagram publish failed: {r3}")
+            return None
+        print(f"SUCCESS — Published Instagram Reel (Media ID: {r3['id']})")
+        return r3["id"]
+    except Exception as exc:
+        print(f"Instagram upload error (YouTube unaffected): {exc}")
+        return None
+
+
+def upload_to_facebook_reel(video_path: Path, description: str) -> str | None:
+    fb_page_id = os.environ.get("FB_PAGE_ID", "").strip()
+    fb_page_token = os.environ.get("FB_PAGE_TOKEN", "").strip()
+    if not fb_page_id or not fb_page_token:
+        print("Facebook skipped (FB_PAGE_ID or FB_PAGE_TOKEN not configured).")
+        return None
+    base_url = "https://graph.facebook.com/v27.0"
+    try:
+        r1 = requests.post(f"{base_url}/{fb_page_id}/video_reels", data={"upload_phase": "start", "access_token": fb_page_token}, timeout=30).json()
+        if "video_id" not in r1:
+            print(f"Facebook Reel start failed: {r1}")
+            return None
+        vid = r1["video_id"]
+        uri = r1.get("upload_url", f"https://rupload.facebook.com/video-upload/v27.0/{vid}")
+        fb = video_path.read_bytes()
+        r2 = requests.post(uri, headers={"Authorization": f"OAuth {fb_page_token}", "offset": "0", "file_size": str(len(fb)), "Content-Type": "application/octet-stream"}, data=fb, timeout=180)
+        if r2.status_code >= 400:
+            print(f"Facebook binary upload failed ({r2.status_code}): {r2.text}")
+            return None
+        r3 = requests.post(f"{base_url}/{fb_page_id}/video_reels", data={"access_token": fb_page_token, "video_id": vid, "upload_phase": "finish", "video_state": "PUBLISHED", "description": description[:2200]}, timeout=30).json()
+        if not r3.get("success"):
+            print(f"Facebook Reel finish failed: {r3}")
+            return None
+        print(f"SUCCESS — Published Facebook Page Reel (Video ID: {vid})")
+        return vid
+    except Exception as exc:
+        print(f"Facebook upload error (YouTube unaffected): {exc}")
+        return None
 
 
 def main() -> None:
