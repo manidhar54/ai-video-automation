@@ -683,6 +683,8 @@ def main() -> None:
             output_path=Path("final_youtube.mp4"),
         )
         upload_to_youtube(yt_video, next_clip["yt_title"], next_clip["yt_description"])
+        upload_to_instagram_reel(yt_video, next_clip["yt_description"])
+        upload_to_facebook_reel(yt_video, next_clip["yt_description"])
 
         if channel_bundle["remaining_clips"]:
             active_map[chosen_channel] = channel_bundle
