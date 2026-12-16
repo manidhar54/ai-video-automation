@@ -173,7 +173,7 @@ def download_video(video_url: str, cookie_args: list[str], playlist_dur: int) ->
                 return video_path, true_dur
         last_err = res.stderr.strip()
         if "Sign in to confirm" in last_err:
-            raise RuntimeError("YouTube cookies expired. Refresh YT_COOKIES secret.")
+            raise RuntimeError("YouTube cookies expired. Refresh YOUTUBE_COOKIES secret.")
         time.sleep(3)
     raise RuntimeError(f"yt-dlp download failed:\n{last_err}")
 
@@ -268,7 +268,7 @@ Return strict JSON {{"clips": [{{"start_seconds": int, "duration_seconds": int, 
 
     contents = [uploaded_audio, prompt] if uploaded_audio else prompt
     try:
-        for model_name in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
+        for model_name in ("gemini-3.5-flash-lite", "gemini-2.5-flash"):
             try:
                 res = client.models.generate_content(model=model_name, contents=contents, config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.6))
                 payload = json.loads(res.text)
@@ -284,6 +284,7 @@ Return strict JSON {{"clips": [{{"start_seconds": int, "duration_seconds": int, 
                     last_end = start + clen + 2
                     cleaned.append({"start_seconds": start, "duration_seconds": clen, "hook_headline": item.get("hook_headline", ""), "yt_title": item.get("yt_title", ""), "yt_description": item.get("yt_description", ""), "ig_caption": item.get("ig_caption", "")})
                 if cleaned:
+                    print(f"Gemini ({model_name}) planned {len(cleaned)} clips.")
                     return format_standalone_clips(cleaned, title, channel_handle)
             except Exception as exc:
                 print(f"Model {model_name} fallback: {exc}")
@@ -494,8 +495,13 @@ def main() -> None:
         save_queue_state(state)
 
         meta_video = render_vertical_short_with_watermark(raw_video, next_clip["start_seconds"], next_clip["duration_seconds"], next_clip.get("hook_headline", ""), "LIKE, SHARE AND FOLLOW", Path("final_meta.mp4"), srt_path)
-        upload_to_instagram_reel(meta_video, next_clip["ig_caption"])
-        upload_to_facebook_reel(meta_video, next_clip["ig_caption"])
+        try:
+            upload_to_instagram_reel(meta_video, next_clip["ig_caption"])
+        except Exception as ig_exc:
+            print(f"Instagram upload failed (FB will still run): {ig_exc}")
+            raise
+        finally:
+            upload_to_facebook_reel(meta_video, next_clip["ig_caption"])
     finally:
         if COOKIES_FILE.exists():
             COOKIES_FILE.unlink()
