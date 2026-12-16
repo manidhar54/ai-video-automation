@@ -2,10 +2,10 @@ import json
 import os
 import re
 import subprocess
-import requests
 import time
 from pathlib import Path
 
+import requests
 from google import genai
 from google.genai import types
 from google.oauth2.credentials import Credentials
@@ -17,20 +17,14 @@ QUEUE_FILE = Path("clip_queue.json")
 SOURCES_FILE = Path("sources.txt")
 COOKIES_FILE = Path("cookies.txt")
 WATERMARK_TEXT = "@FlashCutTV"
-
-PART_SECONDS = 90
-MAX_TOTAL_SECONDS = 2700  # 45 minutes = 30 sequential 90s parts
-MIN_PODCAST_SECONDS = 900  # Skip pre-cut Shorts (< 15 mins)
+GRAPH_VERSION = "v27.0"
 
 
 def verify_required_secrets() -> None:
-    required = ["YT_CLIENT_ID", "YT_CLIENT_SECRET", "YT_REFRESH_TOKEN"]
+    required = ["YT_CLIENT_ID", "YT_CLIENT_SECRET", "YT_REFRESH_TOKEN", "GEMINI_API_KEY"]
     missing = [key for key in required if not os.environ.get(key, "").strip()]
     if missing:
-        raise RuntimeError(
-            f"Missing GitHub Secrets: {', '.join(missing)}. "
-            "Add them in Repo Settings -> Secrets and variables -> Actions."
-        )
+        raise RuntimeError(f"Missing GitHub Secrets: {', '.join(missing)}")
 
 
 def setup_cookies_if_provided() -> list[str]:
@@ -44,19 +38,15 @@ def setup_cookies_if_provided() -> list[str]:
 def load_history() -> set[str]:
     if not HISTORY_FILE.exists():
         return set()
-    return {
-        line.strip()
-        for line in HISTORY_FILE.read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    }
+    return {line.strip() for line in HISTORY_FILE.read_text(encoding="utf-8").splitlines() if line.strip()}
 
 
 def save_history(video_id: str) -> None:
-    posted = load_history()
-    if video_id in posted:
+    if video_id in load_history():
         return
-    with HISTORY_FILE.open("a", encoding="utf-8") as fh:
-        fh.write(f"{video_id}\n")
+    existing = HISTORY_FILE.read_text(encoding="utf-8") if HISTORY_FILE.exists() else ""
+    prefix = "" if not existing or existing.endswith("\n") else "\n"
+    HISTORY_FILE.write_text(f"{existing}{prefix}{video_id}\n", encoding="utf-8")
 
 
 def load_queue_state() -> dict:
@@ -74,7 +64,7 @@ def load_queue_state() -> dict:
 
 
 def save_queue_state(state: dict) -> None:
-    QUEUE_FILE.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
+    QUEUE_FILE.write_text(json.dumps(state, indent=2), encoding="utf-8")
 
 
 def get_source_urls() -> list[str]:
@@ -101,606 +91,411 @@ def extract_channel_handle(channel_url: str, entry: dict | None = None) -> str:
         clean_name = re.sub(r"[^A-Za-z0-9_.-]", "", str(entry.get("channel") or ""))
         if clean_name:
             return f"@{clean_name}"
-    return "@rawtalkswithvk"
+    return ""
 
 
-def find_next_video_on_channel(
-    channel_url: str, posted: set[str], cookie_args: list[str]
-) -> dict | None:
-    print(f"Scanning channel for full-length podcasts: {channel_url}")
-    cmd = [
-        "yt-dlp",
-        *cookie_args,
-        "--force-ipv4",
-        "--flat-playlist",
-        "--dump-single-json",
-        "--playlist-end",
-        "25",
-        channel_url,
-    ]
+def find_next_video_on_channel(channel_url: str, posted: set[str], cookie_args: list[str]) -> dict | None:
+    print(f"Scanning channel: {channel_url}")
+    cmd = ["yt-dlp", *cookie_args, "--flat-playlist", "--dump-single-json", "--playlist-end", "10", channel_url]
     res = subprocess.run(cmd, capture_output=True, text=True)
     if res.returncode != 0 or not res.stdout.strip():
         print(f"Could not fetch {channel_url}: {res.stderr.strip()}")
         return None
-
     data = json.loads(res.stdout)
     for entry in data.get("entries", []):
-        if not entry:
-            continue
         vid = entry.get("id")
-        duration = float(entry.get("duration") or 0)
-        entry_url = str(entry.get("url") or "")
-        title = str(entry.get("title") or "Telugu Podcast")
-
-        if not vid or vid in posted:
+        duration = entry.get("duration") or 0
+        if not vid or vid in posted or (duration and duration < 60):
             continue
-        if "/shorts/" in entry_url or "#shorts" in title.lower():
-            continue
-        if duration and duration < MIN_PODCAST_SECONDS:
-            continue
-
         return {
             "id": vid,
             "url": f"https://www.youtube.com/watch?v={vid}",
-            "title": title,
-            "duration": int(duration) if duration else MAX_TOTAL_SECONDS,
+            "title": entry.get("title", "Highlight Clip"),
+            "duration": duration,
             "handle": extract_channel_handle(channel_url, entry),
         }
     return None
 
 
-def _fmt_hhmmss(total_sec: int) -> str:
-    hrs, rem = divmod(max(0, int(total_sec)), 3600)
-    mins, secs = divmod(rem, 60)
-    return f"{hrs:02d}:{mins:02d}:{secs:02d}"
+def get_video_duration_seconds(video_path: Path, fallback: int = 180) -> int:
+    cmd = ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(video_path)]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode == 0 and res.stdout.strip():
+        try:
+            return max(30, int(float(res.stdout.strip())))
+        except ValueError:
+            pass
+    return fallback if fallback and fallback > 0 else 180
 
 
-def download_1080p_segment(
-    video_url: str, start_sec: int, duration_sec: int, cookie_args: list[str]
-) -> Path:
-    dl_start = max(0, start_sec - 2)
-    dl_end = start_sec + duration_sec + 3
-    section_spec = f"*{_fmt_hhmmss(dl_start)}-{_fmt_hhmmss(dl_end)}"
+def parse_vtt_across_full_video(vtt_path: Path) -> str:
+    raw_text = vtt_path.read_text(encoding="utf-8", errors="ignore")
+    time_pattern = re.compile(r"(?:(\d+):)?(\d{2}):(\d{2})\.\d+\s*-->")
+    cues, current_sec, last_text = [], 0, ""
+    for line in raw_text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith(("WEBVTT", "Kind:", "Language:")):
+            continue
+        match = time_pattern.match(stripped)
+        if match:
+            current_sec = int(match.group(1) or 0) * 3600 + int(match.group(2)) * 60 + int(match.group(3))
+            continue
+        clean = re.sub(r"<[^>]+>", "", stripped).strip()
+        if clean and clean != last_text:
+            last_text = clean
+            cues.append((current_sec, clean))
+    if len(cues) > 900:
+        step = len(cues) / 900
+        cues = [cues[int(i * step)] for i in range(900)]
+    return "\n".join(f"[{sec // 60:02d}:{sec % 60:02d}] {txt}" for sec, txt in cues)
 
-    fmt_selector = (
-        "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/"
-        "bv*[height<=1080]+ba/"
-        "b[height<=1080][ext=mp4]/b[ext=mp4]/b"
-    )
 
+def download_video(video_url: str, cookie_args: list[str], playlist_dur: int) -> tuple[Path, int]:
     strategies = [
-        {
-            "label": f"1080p MP4 Section ({section_spec}, IPv4 + EJS)",
-            "args": [
-                *cookie_args,
-                "--force-ipv4",
-                "--remote-components",
-                "ejs:github",
-                "--download-sections",
-                section_spec,
-                "--force-keyframes-at-cuts",
-                "--retries",
-                "8",
-                "--fragment-retries",
-                "8",
-                "--retry-sleep",
-                "3",
-                "-f",
-                fmt_selector,
-            ],
-        },
-        {
-            "label": f"1080p Fallback Client ({section_spec}, tv/web)",
-            "args": [
-                *cookie_args,
-                "--force-ipv4",
-                "--remote-components",
-                "ejs:github",
-                "--extractor-args",
-                "youtube:player_client=tv,web",
-                "--download-sections",
-                section_spec,
-                "--force-keyframes-at-cuts",
-                "--retries",
-                "6",
-                "--fragment-retries",
-                "6",
-                "--retry-sleep",
-                "3",
-                "-f",
-                fmt_selector,
-            ],
-        },
+        {"label": "720p MP4 (IPv4 + EJS)", "args": [*cookie_args, "--force-ipv4", "--remote-components", "ejs:github", "--retries", "8", "--fragment-retries", "8", "--retry-sleep", "3", "-f", "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/b[ext=mp4]/b"]},
+        {"label": "Fallback client (android_vr/web)", "args": ["--force-ipv4", "--extractor-args", "youtube:player_client=android_vr,web", "--retries", "6", "--fragment-retries", "6", "--retry-sleep", "3", "-f", "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/b[ext=mp4]/b"]},
+        {"label": "Progressive MP4 fallback (itag 18)", "args": [*cookie_args, "--force-ipv4", "--remote-components", "ejs:github", "--retries", "6", "-f", "18/b[ext=mp4]/b"]},
     ]
-
     last_err = ""
     for attempt in strategies:
-        for old in Path(".").glob("raw_segment.*"):
+        for old in Path(".").glob("raw_source.*"):
             old.unlink()
-
-        cmd = [
-            "yt-dlp",
-            *attempt["args"],
-            "--merge-output-format",
-            "mp4",
-            "-o",
-            "raw_segment.%(ext)s",
-            video_url,
-        ]
-        res = subprocess.run(cmd, capture_output=True, text=True)
+        res = subprocess.run(["yt-dlp", *attempt["args"], "--merge-output-format", "mp4", "-o", "raw_source.%(ext)s", video_url], capture_output=True, text=True)
         if res.returncode == 0:
-            seg_path = Path("raw_segment.mp4")
-            if not seg_path.exists():
-                candidates = [
-                    p
-                    for p in Path(".").glob("raw_segment.*")
-                    if p.suffix in {".mp4", ".mkv", ".webm"}
-                ]
-                if candidates:
-                    seg_path = candidates[0]
-            if seg_path.exists():
-                probe = subprocess.run(
-                    [
-                        "ffprobe",
-                        "-v",
-                        "error",
-                        "-select_streams",
-                        "v:0",
-                        "-show_entries",
-                        "stream=width,height",
-                        "-of",
-                        "csv=p=0:s=x",
-                        str(seg_path),
-                    ],
-                    capture_output=True,
-                    text=True,
-                )
-                res_str = probe.stdout.strip() or "unknown"
-                print(f"Downloaded segment via {attempt['label']} | Source Res: {res_str}")
-                return seg_path
-
+            video_path = Path("raw_source.mp4")
+            if not video_path.exists():
+                files = [p for p in Path(".").glob("raw_source.*") if p.suffix in {".mp4", ".mkv", ".webm"}]
+                if files:
+                    video_path = files[0]
+            if video_path.exists():
+                true_dur = get_video_duration_seconds(video_path, playlist_dur)
+                print(f"Downloaded via {attempt['label']} ({true_dur}s)")
+                return video_path, true_dur
         last_err = res.stderr.strip()
         if "Sign in to confirm" in last_err:
-            raise RuntimeError(
-                "YouTube session expired ('Sign in to confirm you're not a bot'). "
-                "Refresh your YT_COOKIES secret."
-            )
-        print(f"Download attempt '{attempt['label']}' failed, trying next fallback...")
+            raise RuntimeError("YouTube cookies expired. Refresh YT_COOKIES secret.")
         time.sleep(3)
+    raise RuntimeError(f"yt-dlp download failed:\n{last_err}")
 
-    raise RuntimeError(f"yt-dlp segment download failed after all fallbacks:\n{last_err}")
+
+def fetch_subs(video_url: str, cookie_args: list[str]) -> str:
+    subprocess.run(["yt-dlp", *cookie_args, "--skip-download", "--write-auto-subs", "--write-subs", "--sub-langs", "en,hi", "--sub-format", "vtt", "-o", "raw_source.%(ext)s", video_url], capture_output=True, text=True)
+    for vtt_file in sorted(Path(".").glob("raw_source*.vtt")):
+        transcript = parse_vtt_across_full_video(vtt_file)
+        if transcript:
+            return transcript
+    return ""
+
+
+def extract_lightweight_audio(video_path: Path) -> Path | None:
+    audio_path = Path("preview_audio.mp3")
+    if audio_path.exists():
+        audio_path.unlink()
+    res = subprocess.run(["ffmpeg", "-y", "-i", str(video_path), "-t", "7200", "-vn", "-ac", "1", "-ar", "8000", "-b:a", "16k", str(audio_path)], capture_output=True, text=True)
+    return audio_path if res.returncode == 0 and audio_path.exists() else None
 
 
 def sanitize_banner_text(text: str) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9 ?!.,-]", "", text or "").upper()
-    return " ".join(cleaned.split())
+    return " ".join(re.sub(r"[^A-Za-z0-9 ?!.,-]", "", text or "").upper().split())
 
 
-def split_banner_lines(headline: str, max_chars: int = 23) -> tuple[str, str]:
+def split_banner_lines(headline: str, max_chars: int = 24) -> tuple[str, str]:
     clean = sanitize_banner_text(headline)
     if not clean:
-        return "RAW TALKS WITH VK", "MUST WATCH MOMENT"
-    words = clean.split()
-    line1_words: list[str] = []
-    line2_words: list[str] = []
-
-    for word in words:
-        candidate = " ".join(line1_words + [word])
-        if len(candidate) <= max_chars and not line2_words:
-            line1_words.append(word)
+        return "WATCH TILL THE END", ""
+    l1, l2 = [], []
+    for w in clean.split():
+        if len(" ".join(l1 + [w])) <= max_chars and not l2:
+            l1.append(w)
+        elif len(" ".join(l2 + [w])) <= max_chars:
+            l2.append(w)
         else:
-            candidate2 = " ".join(line2_words + [word])
-            if len(candidate2) <= max_chars:
-                line2_words.append(word)
-            else:
-                break
-
-    line1 = " ".join(line1_words) or "RAW TALKS WITH VK"
-    line2 = " ".join(line2_words) or "WATCH TILL THE END"
-    return line1, line2
+            break
+    return " ".join(l1), " ".join(l2)
 
 
-def build_sequential_90s_clips(
-    title: str, duration: int, channel_handle: str = "@rawtalkswithvk"
-) -> list[dict]:
-    usable_duration = min(max(PART_SECONDS, int(duration)), MAX_TOTAL_SECONDS)
-    total_parts = max(1, usable_duration // PART_SECONDS)
-    clean_ep = re.sub(r"#\w+", "", title).strip()
-    clean_ep = re.sub(r"\s+", " ", clean_ep)
+def strip_part_markers(text: str) -> str:
+    cleaned = re.sub(r"\bpart\s*\d+(?:\s*/\s*\d+)?\s*[:\-—|]?\s*", "", text or "", flags=re.I)
+    return re.sub(r"[ \t]{2,}", " ", cleaned).strip(" -—|:")
 
-    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    ai_meta: list[dict] = []
 
-    if gemini_key:
-        try:
-            client = genai.Client(api_key=gemini_key)
-            prompt = f"""
-You are a YouTube Shorts strategist for a Telugu podcast clip channel ({WATERMARK_TEXT}) sourcing from {channel_handle}.
-Episode Title: "{clean_ep}"
-We are slicing the first {total_parts * PART_SECONDS // 60} minutes into {total_parts} sequential 90-second parts (Part 1 to Part {total_parts}).
-
-Generate distinct, curiosity-driven English metadata for each of the {total_parts} parts so no two titles or hooks look identical.
-Return strict JSON with key "parts" containing a list of {total_parts} objects, each with:
-- "part_num": integer (1 to {total_parts})
-- "hook_headline": 4 to 7 punchy ALL-CAPS English words (ASCII only, no emojis) creating curiosity about this podcast topic
-- "yt_title": unique SEO-friendly YouTube Shorts title under 72 chars including "Part X/{total_parts}" and ending with "#Shorts"
-- "yt_description": 2 engaging sentences about the discussion + credit to {channel_handle} + #Shorts #TeluguPodcast #RawTalksWithVK
-"""
-            for model_name in ("gemini-2.5-flash", "gemini-2.0-flash"):
-                try:
-                    resp = client.models.generate_content(
-                        model=model_name,
-                        contents=prompt,
-                        config=types.GenerateContentConfig(
-                            response_mime_type="application/json",
-                            temperature=0.7,
-                        ),
-                    )
-                    parsed = json.loads(resp.text)
-                    ai_meta = parsed.get("parts", []) if isinstance(parsed, dict) else parsed
-                    if ai_meta:
-                        print(f"Generated {len(ai_meta)} unique part titles/hooks with {model_name}.")
-                        break
-                except Exception as exc:
-                    print(f"Gemini model {model_name} skipped: {exc}")
-        except Exception as exc:
-            print(f"Gemini metadata generation skipped ({exc}); using smart templates.")
-
-    ai_by_part = {
-        int(item.get("part_num", idx + 1)): item
-        for idx, item in enumerate(ai_meta)
-        if isinstance(item, dict)
-    }
-
-    clips: list[dict] = []
-    for part_idx in range(1, total_parts + 1):
-        start_sec = (part_idx - 1) * PART_SECONDS
-        ai_item = ai_by_part.get(part_idx, {})
-
-        hook = sanitize_banner_text(ai_item.get("hook_headline", ""))
-        if not hook:
-            hook = sanitize_banner_text(f"RAW TALKS WITH VK PART {part_idx}")
-
-        raw_title = str(ai_item.get("yt_title") or "").strip()
-        if not raw_title:
-            short_ep = clean_ep[:46].rstrip(" -|:")
-            raw_title = f"{short_ep} | Part {part_idx}/{total_parts} #Shorts"
-        elif "#shorts" not in raw_title.lower():
-            raw_title = f"{raw_title[:84]} #Shorts"
-
-        desc = str(ai_item.get("yt_description") or "").strip()
-        if not desc:
-            desc = (
-                f"{clean_ep} - Part {part_idx}/{total_parts}.\n\n"
-                f"Subscribe to {WATERMARK_TEXT} for full podcast moments!\n"
-                f"Source: {channel_handle}\n"
-                f"#Shorts #TeluguPodcast #RawTalksWithVK #PodcastClips"
-            )
-
-        clips.append(
-            {
-                "part_num": part_idx,
-                "total_parts": total_parts,
-                "start_seconds": start_sec,
-                "duration_seconds": PART_SECONDS,
-                "hook_headline": hook,
-                "yt_title": raw_title[:95],
-                "yt_description": desc,
-                "ig_caption": desc,
-            }
-        )
-
+def format_standalone_clips(clips: list[dict], base_title: str, channel_handle: str = "") -> list[dict]:
+    creator_name = channel_handle.lstrip("@")
+    creator_tag = f"#{creator_name}" if creator_name else ""
+    for idx, clip in enumerate(clips, start=1):
+        clip["part_num"] = idx
+        hook = sanitize_banner_text(strip_part_markers(clip.get("hook_headline", "")))
+        clip["hook_headline"] = hook or sanitize_banner_text(f"{creator_name} {base_title}"[:42])
+        clip["cta_text"] = "LIKE, SHARE AND SUBSCRIBE"
+        raw_yt = strip_part_markers(re.sub(r"#shorts", "", clip.get("yt_title", ""), flags=re.I))
+        if not raw_yt:
+            raw_yt = f"{creator_name} {base_title}".strip()[:75]
+        clip["yt_title"] = f"{raw_yt[:88]} #Shorts"
+        yt_desc = strip_part_markers(clip.get("yt_description", "")) or base_title
+        if "@flashcuttv" not in yt_desc.lower():
+            yt_desc = f"{yt_desc}\n\nSubscribe to @FlashCutTV for daily clips!"
+        if channel_handle and channel_handle.lower() not in yt_desc.lower():
+            yt_desc = f"{yt_desc}\nSource: {channel_handle} {creator_tag}".strip()
+        clip["yt_description"] = yt_desc
+        ig_cap = strip_part_markers(clip.get("ig_caption", "")) or base_title
+        if "@flashcuttv09" not in ig_cap.lower():
+            ig_cap = f"{ig_cap}\n\nFollow @flashcuttv09 for more!"
+        if channel_handle and channel_handle.lower() not in ig_cap.lower():
+            ig_cap = f"{ig_cap}\nCredit: {channel_handle} {creator_tag}".strip()
+        clip["ig_caption"] = ig_cap
     return clips
 
 
-def _escape_drawtext(text: str) -> str:
-    return (
-        text.replace("\\", "\\\\")
-        .replace(":", "\\:")
-        .replace("'", "")
-        .replace("%", "\\%")
-    )
+def plan_dynamic_clips_with_gemini(title: str, duration: int, transcript: str, video_path: Path, channel_handle: str = "") -> list[dict]:
+    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"].strip())
+    max_dur = max(60, int(duration))
+    duration_mins = round(max_dur / 60, 1)
+    creator_name = channel_handle.lstrip("@") or "the creator"
+    uploaded_audio = None
+    audio_path = extract_lightweight_audio(video_path) if not transcript else None
+    if audio_path:
+        try:
+            uploaded_audio = client.files.upload(file=str(audio_path))
+        except Exception as exc:
+            print(f"Audio upload skipped: {exc}")
+
+    prompt = f"""Analyze this video (0s to {max_dur}s, {duration_mins} mins) and extract standalone viral clips (25 to 55 seconds each, non-overlapping, start_seconds + duration_seconds <= {max_dur}).
+No part numbers in titles or captions.
+Source: {channel_handle} | Title: {title}
+Transcript:
+{transcript if transcript else "(Use full attached audio track.)"}
+Return strict JSON {{"clips": [{{"start_seconds": int, "duration_seconds": int, "hook_headline": "3-6 ALL CAPS WORDS", "yt_title": "under 75 chars #Shorts", "yt_description": "hook + credit + hashtags", "ig_caption": "hook + credit + hashtags"}}]}}"""
+
+    contents = [uploaded_audio, prompt] if uploaded_audio else prompt
+    try:
+        for model_name in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
+            try:
+                res = client.models.generate_content(model=model_name, contents=contents, config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.6))
+                payload = json.loads(res.text)
+                raw_clips = payload.get("clips", []) if isinstance(payload, dict) else payload
+                cleaned, last_end = [], 0
+                for item in raw_clips:
+                    clen = min(55, max(25, int(item.get("duration_seconds", 40))))
+                    start = max(last_end, int(item.get("start_seconds", last_end)))
+                    if start + clen > max_dur:
+                        start = max(0, max_dur - clen)
+                    if start < last_end and cleaned:
+                        continue
+                    last_end = start + clen + 2
+                    cleaned.append({"start_seconds": start, "duration_seconds": clen, "hook_headline": item.get("hook_headline", ""), "yt_title": item.get("yt_title", ""), "yt_description": item.get("yt_description", ""), "ig_caption": item.get("ig_caption", "")})
+                if cleaned:
+                    return format_standalone_clips(cleaned, title, channel_handle)
+            except Exception as exc:
+                print(f"Model {model_name} fallback: {exc}")
+    finally:
+        if uploaded_audio:
+            try:
+                client.files.delete(name=uploaded_audio.name)
+            except Exception:
+                pass
+        if audio_path and audio_path.exists():
+            audio_path.unlink()
+
+    count = max(1, max_dur // 480)
+    span = max(60, max_dur - 45)
+    fb = [{"start_seconds": 0 if i == 0 else int((i / count) * span), "duration_seconds": min(45, max_dur), "hook_headline": f"{creator_name} VIRAL MOMENT", "yt_title": "", "yt_description": f"{title}\n\n#Shorts #Clips", "ig_caption": f"{title}\n\n#reels #viral #clips"} for i in range(count)]
+    return format_standalone_clips(fb, title, channel_handle)
 
 
-def render_vertical_short_1080p(
-    segment_path: Path,
-    trim_offset: float,
-    length: int,
-    hook_headline: str,
-    output_path: Path = Path("final_youtube.mp4"),
-) -> Path:
+def _format_srt_timestamp(seconds: float) -> str:
+    ms = max(0, int(round(seconds * 1000)))
+    hrs, rem = divmod(ms, 3_600_000)
+    mins, rem = divmod(rem, 60_000)
+    secs, millis = divmod(rem, 1000)
+    return f"{hrs:02d}:{mins:02d}:{secs:02d},{millis:03d}"
+
+
+def generate_clip_srt(input_path: Path, start: int, length: int) -> Path | None:
+    clip_wav, srt_path = Path("clip_audio.wav"), Path("clip_subs.srt")
+    for f in (clip_wav, srt_path):
+        if f.exists():
+            f.unlink()
+    try:
+        from faster_whisper import WhisperModel
+        subprocess.run(["ffmpeg", "-y", "-ss", str(start), "-i", str(input_path), "-t", str(length), "-vn", "-ac", "1", "-ar", "16000", str(clip_wav)], capture_output=True, check=True)
+        model = WhisperModel("base", device="cpu", compute_type="int8")
+        segments, _ = model.transcribe(str(clip_wav), word_timestamps=True, vad_filter=True)
+        words = []
+        for seg in segments:
+            if getattr(seg, "words", None):
+                for w in seg.words:
+                    cw = re.sub(r"[^A-Za-z0-9'?!.,-]", "", w.word or "").strip()
+                    if cw:
+                        words.append((float(w.start), float(w.end), cw))
+        if not words:
+            return None
+        entries = []
+        for idx, i in enumerate(range(0, len(words), 4), start=1):
+            chunk = words[i:i+4]
+            entries.append(f"{idx}\n{_format_srt_timestamp(chunk[0][0])} --> {_format_srt_timestamp(max(chunk[0][0] + 0.35, chunk[-1][1]))}\n{' '.join(x[2] for x in chunk).upper()}\n")
+        srt_path.write_text("\n".join(entries), encoding="utf-8")
+        return srt_path
+    except Exception as exc:
+        print(f"Captions skipped: {exc}")
+        return None
+    finally:
+        if clip_wav.exists():
+            clip_wav.unlink()
+
+
+def render_vertical_short_with_watermark(input_path: Path, start: int, length: int, hook_headline: str, cta_text: str, output_path: Path, srt_path: Path | None = None) -> Path:
     font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
     font_arg = f"fontfile={font_path}:" if Path(font_path).exists() else ""
-
-    line1, line2 = split_banner_lines(hook_headline, max_chars=23)
-    esc_l1 = _escape_drawtext(line1)
-    esc_l2 = _escape_drawtext(line2)
-    esc_wm = _escape_drawtext(WATERMARK_TEXT)
-
-    draw_filters = [
-        f"drawtext={font_arg}text='{esc_l1}':fontcolor=#FFE600:fontsize=56:"
-        "borderw=5:bordercolor=black:shadowcolor=black@0.85:shadowx=3:shadowy=3:"
-        "x=(w-text_w)/2:y=235",
-        f"drawtext={font_arg}text='{esc_l2}':fontcolor=white:fontsize=56:"
-        "borderw=5:bordercolor=black:shadowcolor=black@0.85:shadowx=3:shadowy=3:"
-        "x=(w-text_w)/2:y=310",
-        f"drawtext={font_arg}text='{esc_wm}':fontcolor=white@0.92:fontsize=34:"
-        "borderw=3:bordercolor=black@0.85:x=(w-text_w)/2:y=1315",
-        f"drawtext={font_arg}text='  LIKE  ':fontcolor=black:fontsize=34:"
-        "box=1:boxcolor=white@0.96:boxborderw=14:"
-        "x=(w/2)-245:y=1520:enable='between(t,6,13)+between(t,55,63)'",
-        f"drawtext={font_arg}text='  SUBSCRIBE  ':fontcolor=white:fontsize=34:"
-        "box=1:boxcolor=#FF0000@0.96:boxborderw=14:"
-        "x=(w/2)-25:y=1520:enable='between(t,6,13)+between(t,55,63)'",
-    ]
-
-    filter_complex = (
-        "[0:v]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
-        "crop=1080:1920,boxblur=28:6[bg];"
-        "[0:v]scale=1080:-2:flags=lanczos,unsharp=5:5:0.65:3:3:0.0[fg];"
-        "[bg][fg]overlay=(W-w)/2:(H-h)/2,"
-        + ",".join(draw_filters)
-        + ",setsar=1[outv]"
-    )
-
-    cmd = [
-        "ffmpeg",
-        "-y",
-        "-ss",
-        f"{trim_offset:.2f}",
-        "-i",
-        str(segment_path),
-        "-t",
-        str(length),
-        "-filter_complex",
-        filter_complex,
-        "-map",
-        "[outv]",
-        "-map",
-        "0:a?",
-        "-c:v",
-        "libx264",
-        "-profile:v",
-        "high",
-        "-level",
-        "4.2",
-        "-preset",
-        "medium",
-        "-crf",
-        "16",
-        "-maxrate",
-        "12M",
-        "-bufsize",
-        "24M",
-        "-pix_fmt",
-        "yuv420p",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        "-ar",
-        "48000",
-        "-movflags",
-        "+faststart",
-        str(output_path),
-    ]
-    subprocess.run(cmd, check=True)
-    size_mb = output_path.stat().st_size / (1024 * 1024)
-    print(f"Rendered 1080x1920 CRF-16 Short -> {output_path} ({size_mb:.2f} MB)")
+    l1, l2 = split_banner_lines(hook_headline)
+    safe_cta = sanitize_banner_text(cta_text) or "LIKE, SHARE AND SUBSCRIBE"
+    filters = [f"drawtext={font_arg}text='{l1}':fontcolor=yellow:fontsize=50:borderw=4:bordercolor=black:x=(w-text_w)/2:y=280"]
+    if l2:
+        filters.append(f"drawtext={font_arg}text='{l2}':fontcolor=white:fontsize=50:borderw=4:bordercolor=black:x=(w-text_w)/2:y=350")
+    if srt_path and srt_path.exists():
+        filters.append(f"subtitles={srt_path.name}:original_size=1080x1920:force_style='FontName=DejaVu Sans,FontSize=54,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BackColour=&H80000000,BorderStyle=1,Outline=4,Shadow=1,Alignment=2,MarginV=500'")
+    filters.append(f"drawtext={font_arg}text='{safe_cta}':fontcolor=yellow:fontsize=36:box=1:boxcolor=black@0.65:boxborderw=14:borderw=2:bordercolor=black:x=(w-text_w)/2:y=1510")
+    filters.append(f"drawtext={font_arg}text='{WATERMARK_TEXT}':fontcolor=white@0.90:fontsize=32:borderw=2:bordercolor=black@0.75:x=(w-text_w)/2:y=1580")
+    fc = "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=25:5[bg];[0:v]scale=1080:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2," + ",".join(filters) + "[outv]"
+    subprocess.run(["ffmpeg", "-y", "-ss", str(start), "-i", str(input_path), "-t", str(length), "-filter_complex", fc, "-map", "[outv]", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(output_path)], check=True)
     return output_path
 
 
 def upload_to_youtube(video_path: Path, title: str, description: str) -> str:
-    creds = Credentials(
-        token=None,
-        refresh_token=os.environ["YT_REFRESH_TOKEN"].strip(),
-        token_uri="https://oauth2.googleapis.com/token",
-        client_id=os.environ["YT_CLIENT_ID"].strip(),
-        client_secret=os.environ["YT_CLIENT_SECRET"].strip(),
-        scopes=["https://www.googleapis.com/auth/youtube.upload"],
-    )
+    creds = Credentials(token=None, refresh_token=os.environ["YT_REFRESH_TOKEN"].strip(), token_uri="https://oauth2.googleapis.com/token", client_id=os.environ["YT_CLIENT_ID"].strip(), client_secret=os.environ["YT_CLIENT_SECRET"].strip(), scopes=["https://www.googleapis.com/auth/youtube.upload"])
     youtube = build("youtube", "v3", credentials=creds)
-
-    body = {
-        "snippet": {
-            "title": title[:95],
-            "description": description,
-            "categoryId": "22",
-        },
-        "status": {
-            "privacyStatus": os.environ.get("YT_PRIVACY", "public").strip() or "public",
-            "selfDeclaredMadeForKids": False,
-        },
-    }
-
-    media = MediaFileUpload(str(video_path), chunksize=-1, resumable=True, mimetype="video/mp4")
-    request = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
-
+    body = {"snippet": {"title": title[:95], "description": description, "categoryId": "22"}, "status": {"privacyStatus": os.environ.get("YT_PRIVACY", "public").strip() or "public", "selfDeclaredMadeForKids": False}}
+    request = youtube.videos().insert(part="snippet,status", body=body, media_body=MediaFileUpload(str(video_path), chunksize=-1, resumable=True, mimetype="video/mp4"))
     response = None
     while response is None:
         _, response = request.next_chunk()
-
     yt_id = response["id"]
-    print(f"SUCCESS - Published YouTube Short: https://youtube.com/shorts/{yt_id}")
+    print(f"SUCCESS — Published YouTube Short: https://youtube.com/shorts/{yt_id}")
     return yt_id
 
 
-
-def upload_to_instagram_reel(video_path: Path, caption: str) -> str | None:
+def upload_to_instagram_reel(video_path: Path, caption: str) -> None:
     ig_user_id = os.environ.get("IG_USER_ID", "").strip()
-    meta_token = os.environ.get("META_ACCESS_TOKEN", "").strip()
-    if not ig_user_id or not meta_token:
+    token = os.environ.get("META_ACCESS_TOKEN", "").strip()
+    if not ig_user_id or not token:
         print("Instagram skipped (IG_USER_ID or META_ACCESS_TOKEN not configured).")
-        return None
-    base_url = "https://graph.facebook.com/v27.0"
-    try:
-        r1 = requests.post(f"{base_url}/{ig_user_id}/media", data={"media_type": "REELS", "upload_type": "resumable", "caption": caption[:2200], "share_to_feed": "true", "access_token": meta_token}, timeout=30).json()
-        if "id" not in r1:
-            print(f"Instagram container creation failed: {r1}")
-            return None
-        cid = r1["id"]
-        uri = r1.get("uri", f"https://rupload.facebook.com/ig-api-upload/v27.0/{cid}")
-        fb = video_path.read_bytes()
-        r2 = requests.post(uri, headers={"Authorization": f"OAuth {meta_token}", "offset": "0", "file_size": str(len(fb)), "Content-Type": "application/octet-stream"}, data=fb, timeout=180)
-        if r2.status_code >= 400:
-            print(f"Instagram binary upload failed ({r2.status_code}): {r2.text}")
-            return None
-        status = "IN_PROGRESS"
-        for _ in range(18):
-            time.sleep(10)
-            s = requests.get(f"{base_url}/{cid}", params={"fields": "status_code,status", "access_token": meta_token}, timeout=30).json()
-            status = s.get("status_code", "")
-            if status == "FINISHED":
-                break
-            if status in {"ERROR", "EXPIRED"}:
-                print(f"Instagram processing failed: {s}")
-                return None
-        if status != "FINISHED":
-            print(f"Instagram container timed out: {status}")
-            return None
-        r3 = requests.post(f"{base_url}/{ig_user_id}/media_publish", data={"creation_id": cid, "access_token": meta_token}, timeout=30).json()
-        if "id" not in r3:
-            print(f"Instagram publish failed: {r3}")
-            return None
-        print(f"SUCCESS — Published Instagram Reel (Media ID: {r3['id']})")
-        return r3["id"]
-    except Exception as exc:
-        print(f"Instagram upload error (YouTube unaffected): {exc}")
-        return None
+        return
+    init_res = requests.post(f"https://graph.facebook.com/{GRAPH_VERSION}/{ig_user_id}/media", data={"media_type": "REELS", "upload_type": "resumable", "caption": caption, "access_token": token}, timeout=60)
+    if not init_res.ok:
+        raise RuntimeError(f"Instagram container init failed ({init_res.status_code}): {init_res.text}")
+    init_json = init_res.json()
+    creation_id = init_json["id"]
+    upload_uri = init_json.get("uri") or f"https://rupload.facebook.com/ig-api-upload/{GRAPH_VERSION}/{creation_id}"
+    file_size = video_path.stat().st_size
+    with video_path.open("rb") as f:
+        up_res = requests.post(upload_uri, headers={"Authorization": f"OAuth {token}", "offset": "0", "file_size": str(file_size), "Content-Type": "application/octet-stream"}, data=f, timeout=180)
+    if not up_res.ok:
+        raise RuntimeError(f"Instagram binary upload failed ({up_res.status_code}): {up_res.text}")
+    status_code = None
+    for _ in range(30):
+        time.sleep(5)
+        st_res = requests.get(f"https://graph.facebook.com/{GRAPH_VERSION}/{creation_id}", params={"fields": "status_code", "access_token": token}, timeout=30)
+        status_code = st_res.json().get("status_code")
+        if status_code == "FINISHED":
+            break
+        if status_code == "ERROR":
+            raise RuntimeError(f"Instagram processing failed: {st_res.text}")
+    if status_code != "FINISHED":
+        raise RuntimeError(f"Instagram processing timed out: {status_code}")
+    pub_res = requests.post(f"https://graph.facebook.com/{GRAPH_VERSION}/{ig_user_id}/media_publish", data={"creation_id": creation_id, "access_token": token}, timeout=60)
+    if not pub_res.ok:
+        raise RuntimeError(f"Instagram publish failed ({pub_res.status_code}): {pub_res.text}")
+    print(f"SUCCESS — Published Instagram Reel: {pub_res.json()}")
 
 
-def upload_to_facebook_reel(video_path: Path, description: str) -> str | None:
-    fb_page_id = os.environ.get("FB_PAGE_ID", "").strip()
-    fb_page_token = os.environ.get("FB_PAGE_TOKEN", "").strip()
-    if not fb_page_id or not fb_page_token:
+def upload_to_facebook_reel(video_path: Path, description: str) -> None:
+    page_id = os.environ.get("FB_PAGE_ID", "").strip()
+    page_token = os.environ.get("FB_PAGE_TOKEN", "").strip()
+    if not page_id or not page_token:
         print("Facebook skipped (FB_PAGE_ID or FB_PAGE_TOKEN not configured).")
-        return None
-    base_url = "https://graph.facebook.com/v27.0"
-    try:
-        r1 = requests.post(f"{base_url}/{fb_page_id}/video_reels", data={"upload_phase": "start", "access_token": fb_page_token}, timeout=30).json()
-        if "video_id" not in r1:
-            print(f"Facebook Reel start failed: {r1}")
-            return None
-        vid = r1["video_id"]
-        uri = r1.get("upload_url", f"https://rupload.facebook.com/video-upload/v27.0/{vid}")
-        fb = video_path.read_bytes()
-        r2 = requests.post(uri, headers={"Authorization": f"OAuth {fb_page_token}", "offset": "0", "file_size": str(len(fb)), "Content-Type": "application/octet-stream"}, data=fb, timeout=180)
-        if r2.status_code >= 400:
-            print(f"Facebook binary upload failed ({r2.status_code}): {r2.text}")
-            return None
-        r3 = requests.post(f"{base_url}/{fb_page_id}/video_reels", data={"access_token": fb_page_token, "video_id": vid, "upload_phase": "finish", "video_state": "PUBLISHED", "description": description[:2200]}, timeout=30).json()
-        if not r3.get("success"):
-            print(f"Facebook Reel finish failed: {r3}")
-            return None
-        print(f"SUCCESS — Published Facebook Page Reel (Video ID: {vid})")
-        return vid
-    except Exception as exc:
-        print(f"Facebook upload error (YouTube unaffected): {exc}")
-        return None
+        return
+    init_res = requests.post(f"https://graph.facebook.com/{GRAPH_VERSION}/{page_id}/video_reels", data={"upload_phase": "start", "access_token": page_token}, timeout=60)
+    if not init_res.ok:
+        raise RuntimeError(f"Facebook reel start failed ({init_res.status_code}): {init_res.text}")
+    init_json = init_res.json()
+    video_id = init_json["video_id"]
+    upload_url = init_json.get("upload_url") or f"https://rupload.facebook.com/video-upload/{GRAPH_VERSION}/{video_id}"
+    file_size = video_path.stat().st_size
+    with video_path.open("rb") as f:
+        up_res = requests.post(upload_url, headers={"Authorization": f"OAuth {page_token}", "offset": "0", "file_size": str(file_size), "Content-Type": "application/octet-stream"}, data=f, timeout=180)
+    if not up_res.ok:
+        raise RuntimeError(f"Facebook binary upload failed ({up_res.status_code}): {up_res.text}")
+    fin_res = requests.post(f"https://graph.facebook.com/{GRAPH_VERSION}/{page_id}/video_reels", data={"upload_phase": "finish", "video_id": video_id, "video_state": "PUBLISHED", "description": description, "access_token": page_token}, timeout=60)
+    if not fin_res.ok:
+        raise RuntimeError(f"Facebook reel finish failed ({fin_res.status_code}): {fin_res.text}")
+    print(f"SUCCESS — Published Facebook Reel (video_id={video_id}): {fin_res.json()}")
 
 
 def main() -> None:
     try:
-        print("[1/4] Verifying secrets, sources, and rotation state...")
         verify_required_secrets()
         cookie_args = setup_cookies_if_provided()
         posted = load_history()
         sources = get_source_urls()
         state = load_queue_state()
-
         num_sources = len(sources)
         start_idx = state.get("turn_index", 0) % num_sources
-        active_map: dict = state["active_by_channel"]
+        active_map = state["active_by_channel"]
 
-        chosen_idx = None
-        chosen_channel = None
-        channel_bundle = None
+        chosen_idx = chosen_channel = channel_bundle = raw_video = None
+        true_duration = 180
 
         for step in range(num_sources):
             idx = (start_idx + step) % num_sources
             channel_url = sources[idx]
             existing = active_map.get(channel_url)
-
             if existing and existing.get("remaining_clips"):
-                channel_bundle = existing
-                chosen_idx = idx
-                chosen_channel = channel_url
-                print(
-                    f"[2/4] Continuing queued podcast: {existing['title']} "
-                    f"({len(existing['remaining_clips'])} parts remaining)"
-                )
+                candidate = existing
+            else:
+                target = find_next_video_on_channel(channel_url, posted, cookie_args)
+                if not target:
+                    continue
+                candidate = {"video_id": target["id"], "url": target["url"], "title": target["title"], "channel_handle": target.get("handle") or extract_channel_handle(channel_url), "playlist_duration": target["duration"], "remaining_clips": None}
+            try:
+                raw_video, true_duration = download_video(candidate["url"], cookie_args, candidate.get("playlist_duration", 180))
+                chosen_idx, chosen_channel, channel_bundle = idx, channel_url, candidate
                 break
+            except RuntimeError as exc:
+                if "cookies expired" in str(exc):
+                    raise
+                state["turn_index"] = (idx + 1) % num_sources
+                save_queue_state(state)
 
-            target = find_next_video_on_channel(channel_url, posted, cookie_args)
-            if not target:
-                continue
-
-            handle = target.get("handle") or extract_channel_handle(channel_url)
-            planned_clips = build_sequential_90s_clips(
-                target["title"], target["duration"], handle
-            )
-            channel_bundle = {
-                "video_id": target["id"],
-                "url": target["url"],
-                "title": target["title"],
-                "channel_handle": handle,
-                "total_parts": len(planned_clips),
-                "remaining_clips": planned_clips,
-            }
-            chosen_idx = idx
-            chosen_channel = channel_url
-            print(
-                f"[2/4] Selected new full podcast: {target['title']} -> "
-                f"queued {len(planned_clips)} sequential 90s parts"
-            )
-            break
-
-        if not channel_bundle or chosen_channel is None or chosen_idx is None:
-            print("No unprocessed full-length podcast episodes available right now.")
+        if not channel_bundle or raw_video is None:
+            print("No downloadable videos available right now.")
             return
 
+        handle = channel_bundle.get("channel_handle") or extract_channel_handle(chosen_channel)
+        if not channel_bundle.get("remaining_clips"):
+            transcript = fetch_subs(channel_bundle["url"], cookie_args)
+            planned = plan_dynamic_clips_with_gemini(channel_bundle["title"], true_duration, transcript, raw_video, handle)
+            channel_bundle["total_parts"] = len(planned)
+            channel_bundle["remaining_clips"] = planned
+
         next_clip = channel_bundle["remaining_clips"].pop(0)
-        clip_num = next_clip.get("part_num", 1)
-        total_clips = channel_bundle.get("total_parts", clip_num)
-        start_sec = int(next_clip["start_seconds"])
-        length_sec = int(next_clip.get("duration_seconds", PART_SECONDS))
+        srt_path = generate_clip_srt(raw_video, next_clip["start_seconds"], next_clip["duration_seconds"])
+        yt_video = render_vertical_short_with_watermark(raw_video, next_clip["start_seconds"], next_clip["duration_seconds"], next_clip.get("hook_headline", ""), "LIKE, SHARE AND SUBSCRIBE", Path("final_youtube.mp4"), srt_path)
 
-        print(
-            f"[3/4] Downloading 1080p slice for Part {clip_num}/{total_clips} "
-            f"({start_sec}s to {start_sec + length_sec}s)..."
-        )
-        segment_path = download_1080p_segment(
-            channel_bundle["url"], start_sec, length_sec, cookie_args
-        )
-        trim_offset = 2.0 if start_sec >= 2 else float(start_sec)
-
-        print(f"[4/4] Rendering & publishing Part {clip_num}/{total_clips} to YouTube Shorts...")
-        yt_video = render_vertical_short_1080p(
-            segment_path=segment_path,
-            trim_offset=trim_offset,
-            length=length_sec,
-            hook_headline=next_clip.get("hook_headline", ""),
-            output_path=Path("final_youtube.mp4"),
-        )
         try:
             upload_to_youtube(yt_video, next_clip["yt_title"], next_clip["yt_description"])
         except Exception as yt_exc:
             print(f"YouTube upload skipped/failed (IG & FB will still run): {yt_exc}")
-        if "rawtalkswithvk" in str(chosen_channel).lower() or "rawtalkswithvk" in str(channel_bundle.get("channel_handle", "")).lower():
-            print("Skipping Instagram & Facebook for Vamshi channel (@rawtalkswithvk).")
-        else:
-            upload_to_instagram_reel(yt_video, next_clip["yt_description"])
-            upload_to_facebook_reel(yt_video, next_clip["yt_description"])
 
         if channel_bundle["remaining_clips"]:
             active_map[chosen_channel] = channel_bundle
-            state["turn_index"] = (chosen_idx + 1) % num_sources
         else:
             active_map.pop(chosen_channel, None)
             save_history(channel_bundle["video_id"])
-            state["turn_index"] = (chosen_idx + 1) % num_sources
-
+        state["turn_index"] = (chosen_idx + 1) % num_sources
         save_queue_state(state)
+
+        meta_video = render_vertical_short_with_watermark(raw_video, next_clip["start_seconds"], next_clip["duration_seconds"], next_clip.get("hook_headline", ""), "LIKE, SHARE AND FOLLOW", Path("final_meta.mp4"), srt_path)
+        upload_to_instagram_reel(meta_video, next_clip["ig_caption"])
+        upload_to_facebook_reel(meta_video, next_clip["ig_caption"])
     finally:
         if COOKIES_FILE.exists():
             COOKIES_FILE.unlink()

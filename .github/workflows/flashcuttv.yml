@@ -2,7 +2,7 @@ name: FlashCutTV Auto-Poster
 
 on:
   schedule:
-    # 7 daily IST slots: 8:00 AM, 10:30 AM, 1:00 PM, 3:30 PM, 6:00 PM, 8:30 PM, 10:30 PM IST
+    # 7 daily IST slots: 8:00 AM, 10:30 AM, 1:00 PM, 3:30 PM, 6:00 PM, 8:30 PM, 11:00 PM IST
     - cron: "30 2,7,12,17 * * *"
     - cron: "0 5,10,15 * * *"
   workflow_dispatch:
@@ -43,15 +43,15 @@ jobs:
 
       - name: Run FlashCutTV bot
         env:
-          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID || secrets.YOUTUBE_CLIENT_ID }}
-          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET || secrets.YOUTUBE_CLIENT_SECRET }}
-          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN || secrets.YOUTUBE_REFRESH_TOKEN }}
-          YT_COOKIES: ${{ secrets.YT_COOKIES || secrets.YOUTUBE_COOKIES }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          YT_COOKIES: ${{ secrets.YT_COOKIES }}
+          META_ACCESS_TOKEN: ${{ secrets.META_ACCESS_TOKEN }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
-          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+          FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
         run: python bot.py
 
       - name: Save posted video history
