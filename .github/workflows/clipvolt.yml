@@ -1,0 +1,66 @@
+name: FlashCutTV Auto-Poster
+
+on:
+  schedule:
+    # 7 daily IST slots: 8:00 AM, 10:30 AM, 1:00 PM, 3:30 PM, 6:00 PM, 8:30 PM, 10:30 PM IST
+    - cron: "30 2,7,12,17 * * *"
+    - cron: "0 5,10,15 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: flashcuttv-auto-poster
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  clip-and-post:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install Deno JS runtime for yt-dlp
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run FlashCutTV bot
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID || secrets.YOUTUBE_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET || secrets.YOUTUBE_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN || secrets.YOUTUBE_REFRESH_TOKEN }}
+          YT_COOKIES: ${{ secrets.YT_COOKIES || secrets.YOUTUBE_COOKIES }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+        run: python bot.py
+
+      - name: Save posted video history
+        run: |
+          rm -f cookies.txt
+          git config user.name "flashcuttv-bot"
+          git config user.email "bot@users.noreply.github.com"
+          [ -f posted_history.txt ] && git add posted_history.txt
+          [ -f clip_queue.json ] && git add clip_queue.json
+          git diff --cached --quiet || git commit -m "chore: update clip queue and history"
+          git pull --rebase origin main || true
+          git push
