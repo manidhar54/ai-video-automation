@@ -18,7 +18,6 @@ SOURCES_FILE = Path("sources.txt")
 COOKIES_FILE = Path("cookies.txt")
 WATERMARK_TEXT = "@FlashCutTV"
 GRAPH_VERSION = "v27.0"
-SUPABASE_BUCKET = "flashcuttv-temp"
 
 
 def verify_required_secrets() -> None:
@@ -381,52 +380,64 @@ def upload_to_youtube(video_path: Path, title: str, description: str) -> str:
     return yt_id
 
 
-def publish_instagram_reel_supabase(video_path: Path, caption: str) -> bool:
+def publish_instagram_reel_direct(video_path: Path, caption: str) -> bool:
     ig_user_id = os.environ.get("IG_USER_ID", "").strip()
-    ig_token = os.environ.get("IG_ACCESS_TOKEN", "").strip()
-    sb_url = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
-    sb_key = os.environ.get("SUPABASE_KEY", "").strip()
-    if not all([ig_user_id, ig_token, sb_url, sb_key]):
-        print("Instagram skipped — missing IG_USER_ID, IG_ACCESS_TOKEN, SUPABASE_URL, or SUPABASE_KEY.")
+    ig_token = (os.environ.get("IG_ACCESS_TOKEN") or os.environ.get("META_ACCESS_TOKEN") or "").strip()
+    if not ig_user_id or not ig_token:
+        print("Instagram skipped — missing IG_USER_ID or IG_ACCESS_TOKEN/META_ACCESS_TOKEN.")
         return False
 
-    object_name = f"clip_{int(time.time())}.mp4"
-    upload_endpoint = f"{sb_url}/storage/v1/object/{SUPABASE_BUCKET}/{object_name}"
-    auth_headers = {"apikey": sb_key}
-    if not sb_key.startswith("sb_secret_"):
-        auth_headers["Authorization"] = f"Bearer {sb_key}"
+    init_res = requests.post(
+        f"https://graph.facebook.com/{GRAPH_VERSION}/{ig_user_id}/media",
+        data={"media_type": "REELS", "upload_type": "resumable", "caption": caption, "access_token": ig_token},
+        timeout=60,
+    )
+    if not init_res.ok:
+        raise RuntimeError(f"Instagram container init failed ({init_res.status_code}): {init_res.text}")
+    init_json = init_res.json()
+    creation_id = init_json["id"]
+    upload_uri = init_json.get("uri") or f"https://rupload.facebook.com/ig-api-upload/{GRAPH_VERSION}/{creation_id}"
 
     with video_path.open("rb") as f:
-        up_res = requests.post(upload_endpoint, headers={**auth_headers, "Content-Type": "video/mp4"}, data=f, timeout=120)
+        up_res = requests.post(
+            upload_uri,
+            headers={
+                "Authorization": f"OAuth {ig_token}",
+                "offset": "0",
+                "file_size": str(video_path.stat().st_size),
+                "Content-Type": "application/octet-stream",
+            },
+            data=f,
+            timeout=180,
+        )
     if not up_res.ok:
-        raise RuntimeError(f"Supabase upload failed ({up_res.status_code}): {up_res.text}")
+        raise RuntimeError(f"Instagram binary upload failed ({up_res.status_code}): {up_res.text}")
 
-    public_video_url = f"{sb_url}/storage/v1/object/public/{SUPABASE_BUCKET}/{object_name}"
-    try:
-        init_res = requests.post(f"https://graph.facebook.com/{GRAPH_VERSION}/{ig_user_id}/media", data={"media_type": "REELS", "video_url": public_video_url, "caption": caption, "access_token": ig_token}, timeout=60)
-        if not init_res.ok:
-            raise RuntimeError(f"Instagram container init failed ({init_res.status_code}): {init_res.text}")
-        creation_id = init_res.json()["id"]
+    status_code = None
+    for _ in range(30):
+        time.sleep(5)
+        st_res = requests.get(
+            f"https://graph.facebook.com/{GRAPH_VERSION}/{creation_id}",
+            params={"fields": "status_code", "access_token": ig_token},
+            timeout=30,
+        )
+        status_code = st_res.json().get("status_code")
+        if status_code == "FINISHED":
+            break
+        if status_code == "ERROR":
+            raise RuntimeError(f"Instagram processing failed: {st_res.text}")
+    if status_code != "FINISHED":
+        raise RuntimeError(f"Instagram processing timed out: {status_code}")
 
-        status_code = None
-        for _ in range(30):
-            time.sleep(5)
-            st_res = requests.get(f"https://graph.facebook.com/{GRAPH_VERSION}/{creation_id}", params={"fields": "status_code", "access_token": ig_token}, timeout=30)
-            status_code = st_res.json().get("status_code")
-            if status_code == "FINISHED":
-                break
-            if status_code == "ERROR":
-                raise RuntimeError(f"Instagram processing failed: {st_res.text}")
-        if status_code != "FINISHED":
-            raise RuntimeError(f"Instagram processing timed out: {status_code}")
-
-        pub_res = requests.post(f"https://graph.facebook.com/{GRAPH_VERSION}/{ig_user_id}/media_publish", data={"creation_id": creation_id, "access_token": ig_token}, timeout=60)
-        if not pub_res.ok:
-            raise RuntimeError(f"Instagram publish failed ({pub_res.status_code}): {pub_res.text}")
-        print(f"SUCCESS — Published Instagram Reel: {pub_res.json()}")
-        return True
-    finally:
-        requests.delete(upload_endpoint, headers=auth_headers, timeout=30)
+    pub_res = requests.post(
+        f"https://graph.facebook.com/{GRAPH_VERSION}/{ig_user_id}/media_publish",
+        data={"creation_id": creation_id, "access_token": ig_token},
+        timeout=60,
+    )
+    if not pub_res.ok:
+        raise RuntimeError(f"Instagram publish failed ({pub_res.status_code}): {pub_res.text}")
+    print(f"SUCCESS — Published Instagram Reel: {pub_res.json()}")
+    return True
 
 
 def upload_to_facebook_reel(video_path: Path, description: str) -> bool:
@@ -517,7 +528,7 @@ def main() -> None:
 
             if not status.get("instagram"):
                 try:
-                    status["instagram"] = publish_instagram_reel_supabase(meta_video, current_clip["ig_caption"])
+                    status["instagram"] = publish_instagram_reel_direct(meta_video, current_clip["ig_caption"])
                 except Exception as exc:
                     print(f"Instagram upload failed: {exc}")
 
