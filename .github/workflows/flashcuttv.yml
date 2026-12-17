@@ -33,11 +33,16 @@ jobs:
           python-version: '3.12'
           cache: 'pip'
 
+      - name: Set up Deno (for yt-dlp YouTube JS challenges)
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
       - name: Install system packages (FFmpeg)
         run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
 
       - name: Install Python dependencies
-        run: pip install --upgrade pip && pip install -r requirements.txt
+        run: pip install --upgrade pip && pip install -r requirements.txt && pip install -U "yt-dlp[default]"
 
       - name: Run FlashCutTV bot
         env:
