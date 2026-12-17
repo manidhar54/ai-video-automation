@@ -1,7 +1,8 @@
+requests
 google-genai
 google-api-python-client
 google-auth
 google-auth-oauthlib
 yt-dlp
-requests
-faster-whisper
+faster-whisper==1.2.1
+av==18.1.0
