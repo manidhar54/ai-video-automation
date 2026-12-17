@@ -152,15 +152,33 @@ def parse_vtt_across_full_video(vtt_path: Path) -> str:
 
 def download_video(video_url: str, cookie_args: list[str], playlist_dur: int) -> tuple[Path, int]:
     strategies = [
-        {"label": "720p MP4 (IPv4 + EJS)", "args": [*cookie_args, "--force-ipv4", "--remote-components", "ejs:github", "--retries", "8", "--fragment-retries", "8", "--retry-sleep", "3", "-f", "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/b[ext=mp4]/b"]},
-        {"label": "Fallback client (android_vr/web)", "args": ["--force-ipv4", "--extractor-args", "youtube:player_client=android_vr,web", "--retries", "6", "--fragment-retries", "6", "--retry-sleep", "3", "-f", "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/b[ext=mp4]/b"]},
-        {"label": "Progressive MP4 fallback (itag 18)", "args": [*cookie_args, "--force-ipv4", "--remote-components", "ejs:github", "--retries", "6", "-f", "18/b[ext=mp4]/b"]},
+        {
+            "label": "TV / Web Embedded + Cookies",
+            "args": [*cookie_args, "--force-ipv4", "--extractor-args", "youtube:player_client=tv,web_embedded", "--retries", "5", "--fragment-retries", "5", "-f", "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/b[ext=mp4]/b"],
+        },
+        {
+            "label": "Android VR (no cookies)",
+            "args": ["--force-ipv4", "--extractor-args", "youtube:player_client=android_vr", "--retries", "5", "--fragment-retries", "5", "-f", "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/b[ext=mp4]/b"],
+        },
+        {
+            "label": "iOS / MWeb + Cookies",
+            "args": [*cookie_args, "--force-ipv4", "--extractor-args", "youtube:player_client=ios,mweb", "--retries", "5", "-f", "18/b[ext=mp4]/b"],
+        },
+        {
+            "label": "Default + EJS + Cookies",
+            "args": [*cookie_args, "--force-ipv4", "--remote-components", "ejs:github", "--retries", "5", "-f", "18/b[ext=mp4]/b"],
+        },
     ]
     last_err = ""
     for attempt in strategies:
         for old in Path(".").glob("raw_source.*"):
             old.unlink()
-        res = subprocess.run(["yt-dlp", *attempt["args"], "--merge-output-format", "mp4", "-o", "raw_source.%(ext)s", video_url], capture_output=True, text=True)
+        print(f"Trying download strategy: {attempt['label']}")
+        res = subprocess.run(
+            ["yt-dlp", *attempt["args"], "--merge-output-format", "mp4", "-o", "raw_source.%(ext)s", video_url],
+            capture_output=True,
+            text=True,
+        )
         if res.returncode == 0:
             video_path = Path("raw_source.mp4")
             if not video_path.exists():
@@ -172,10 +190,9 @@ def download_video(video_url: str, cookie_args: list[str], playlist_dur: int) ->
                 print(f"Downloaded via {attempt['label']} ({true_dur}s)")
                 return video_path, true_dur
         last_err = res.stderr.strip()
-        if "Sign in to confirm" in last_err:
-            raise RuntimeError("YouTube cookies expired. Refresh YT_COOKIES secret.")
+        print(f"Strategy '{attempt['label']}' failed: {last_err.splitlines()[-1] if last_err else 'unknown error'}")
         time.sleep(3)
-    raise RuntimeError(f"yt-dlp download failed:\n{last_err}")
+    raise RuntimeError(f"All yt-dlp strategies failed:\n{last_err}")
 
 
 def fetch_subs(video_url: str, cookie_args: list[str]) -> str:
@@ -494,8 +511,7 @@ def main() -> None:
                 chosen_idx, chosen_channel, channel_bundle = idx, channel_url, candidate
                 break
             except RuntimeError as exc:
-                if "cookies expired" in str(exc):
-                    raise
+                print(f"Skipping {channel_url} for now: {exc}")
                 state["turn_index"] = (idx + 1) % num_sources
                 save_queue_state(state)
 
